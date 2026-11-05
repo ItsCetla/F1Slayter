@@ -87,6 +87,20 @@ opens the race straight in the viewer, and an old `/replays/?round=N` link goes 
 place of a video link on that round. The 3D view loads three.js from cdn.jsdelivr.net; without it
 the viewer falls back to the 2D track map.
 
+### Add a highlights video next to a 3D replay
+
+A round (or an extra) can carry a YouTube highlights video as well as its 3D replay, which is easier
+to watch on a phone:
+
+```json
+{"round": 1, "...": "...", "replay": "https://f1.cetla.dev/replays/player/?race=2026-10-22-losail", "highlightsVideo": "https://youtu.be/VIDEO_ID", "results": [...]}
+```
+
+Every Watch and Replay button for that round then opens `/replays/?round=N`, which plays the
+highlights with a **Watch the full race in 3D** button under them; the race page shows both
+buttons. Without `highlightsVideo`, Watch opens the 3D viewer straight away as before.
+(`highlights`, the list of short lines on a race page, is a different field.)
+
 ### A replay that isn't a round (preseason, testing)
 
 A session outside the calendar, such as a preseason practice, goes in the season's `extras`, with a

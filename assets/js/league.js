@@ -63,16 +63,20 @@ export function createLeague(raw) {
         ),
       };
       // Only http(s) links ever reach an href or the player.
-      if (clean.replay !== undefined && !isWebUrl(clean.replay)) delete clean.replay;
+      cleanLinks(clean);
       return clean;
     });
-    season.extras = season.extras.map((extra) => {
-      const clean = { ...extra };
-      if (clean.replay !== undefined && !isWebUrl(clean.replay)) delete clean.replay;
-      return clean;
-    });
+    season.extras = season.extras.map((extra) => cleanLinks({ ...extra }));
   }
   return league;
+}
+
+// `replay` is the full race (often the 3D viewer); `highlightsVideo` an optional video of the race's best moments,
+// which plays on the replays page and is what Watch opens first (easier on a phone than the 3D viewer).
+function cleanLinks(item) {
+  if (item.replay !== undefined && !isWebUrl(item.replay)) delete item.replay;
+  if (item.highlightsVideo !== undefined && !isWebUrl(item.highlightsVideo)) delete item.highlightsVideo;
+  return item;
 }
 
 function isWebUrl(value) {
@@ -436,6 +440,9 @@ function validate(league) {
       if (round.replay !== undefined && !isWebUrl(round.replay)) {
         issues.push(`${where}: replay "${round.replay}" must be a full http(s) link`);
       }
+      if (round.highlightsVideo !== undefined && !isWebUrl(round.highlightsVideo)) {
+        issues.push(`${where}: highlightsVideo "${round.highlightsVideo}" must be a full http(s) link`);
+      }
       if (round.start && !parseStart(round)) {
         issues.push(`${where}: unreadable start "${round.start}"`);
       } else if (round.start && !/(Z|[+-]\d\d:\d\d)$/.test(round.start)) {
@@ -450,6 +457,7 @@ function validate(league) {
       seenExtras.add(extra.id);
       if (!extra.name) issues.push(`${where}: needs a "name"`);
       if (extra.replay !== undefined && !isWebUrl(extra.replay)) issues.push(`${where}: replay "${extra.replay}" must be a full http(s) link`);
+      if (extra.highlightsVideo !== undefined && !isWebUrl(extra.highlightsVideo)) issues.push(`${where}: highlightsVideo "${extra.highlightsVideo}" must be a full http(s) link`);
       if (extra.start && !parseStart(extra)) issues.push(`${where}: unreadable start "${extra.start}"`);
       else if (extra.start && !/(Z|[+-]\d\d:\d\d)$/.test(extra.start)) issues.push(`${where}: start "${extra.start}" needs a time and UTC offset`);
     }

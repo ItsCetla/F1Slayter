@@ -768,6 +768,11 @@
   color: var(--on-dark-3);
 }
 
+/* The full race under a highlights video (the 3D viewer, or another site's video). */
+.rp-full {
+  margin-top: 12px;
+}
+
 .rp-open a {
   display: inline-flex;
   align-items: center;

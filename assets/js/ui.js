@@ -95,20 +95,33 @@ export function finishChip(position, { fastestLap = false, title = "" } = {}) {
 const PLAY_ICON = `<svg class="btn-replay__icon" viewBox="0 0 16 16" width="14" height="14" aria-hidden="true"><path d="M4 2.5v11l9-5.5z" fill="currentColor"/></svg>`;
 
 // Where "watch" goes for a round or session with a replay link. A 3D replay opens the race viewer itself
-// (replays/player/); a video opens on the replays page (`params` say which: { round } or { watch }).
+// (replays/player/); a video, or highlights, open on the replays page (`params` say which: { round } or { watch }).
 export function watchHref(item, params = {}) {
+  if (item && item.highlightsVideo) return link("replays/", params);
+  return viewerHref(item) || link("replays/", params);
+}
+
+// The race in the 3D viewer, or null when its replay isn't one.
+export function viewerHref(item) {
   const video = item && item.replay ? parseVideo(item.replay) : null;
-  if (video && video.kind === "pitwall") return `${asset("replays/player/")}?race=${encodeURIComponent(video.id)}`;
-  return link("replays/", params);
+  return video && video.kind === "pitwall" ? `${asset("replays/player/")}?race=${encodeURIComponent(video.id)}` : null;
 }
 
 // "Watch replay" button, rendered only for rounds that have a replay link.
 // Pass `season` when the round isn't from the season currently selected.
 export function replayButton(round, { season = null, compact = false, label = "Replay" } = {}) {
-  if (!round || !round.replay) return "";
+  if (!round || !(round.replay || round.highlightsVideo)) return "";
   const params = { round: round.round };
   if (season) params.season = season.id;
   return `<a class="btn-replay${compact ? " btn-replay--compact" : ""}" href="${watchHref(round, params)}" aria-label="Watch the Round ${esc(round.round)} replay">${PLAY_ICON}<span>${esc(label)}</span></a>`;
+}
+
+// "3D replay" button straight into the viewer, for a round that also has a highlights video.
+export function viewerButton(item, { compact = false, label = "3D replay" } = {}) {
+  const href = viewerHref(item);
+  if (!href) return "";
+  const name = item.round ? `Round ${item.round}` : item.name || "this race";
+  return `<a class="btn-replay${compact ? " btn-replay--compact" : ""}" href="${href}" aria-label="Watch ${esc(name)} in the 3D replay viewer">${PLAY_ICON}<span>${esc(label)}</span></a>`;
 }
 
 export function finishLegend() {

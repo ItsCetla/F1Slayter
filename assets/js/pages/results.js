@@ -4,7 +4,7 @@ import {
 } from "../league.js";
 import {
   initPage, esc, link, flag, countryName, driverId, teamChip, trackMap, roundTitle, isTbd, fmt, ordinal,
-  replayButton,
+  replayButton, viewerButton,
 } from "../ui.js";
 
 const SEP = '<span class="race-hero__sep" aria-hidden="true">·</span>';
@@ -100,7 +100,7 @@ function summaryView(league, season) {
   }
 
   // The replay column only appears once the season has at least one replay.
-  const anyReplay = season.rounds.some((round) => round.replay);
+  const anyReplay = season.rounds.some((round) => round.replay || round.highlightsVideo);
   return `${head}
     <section class="container" aria-labelledby="summaryTitle">
       <h2 class="sr-only" id="summaryTitle">${esc(season.label)} Grands Prix</h2>
@@ -214,7 +214,9 @@ function raceHeader(season, round, status) {
         ${highlights.length
           ? `<ul class="race-hero__highlights" aria-label="Race highlights">${highlights.map((h) => `<li>${esc(h)}</li>`).join("")}</ul>`
           : ""}
-        ${round.replay ? `<div class="race-hero__actions">${replayButton(round, { label: "Watch replay" })}</div>` : ""}
+        ${round.highlightsVideo
+          ? `<div class="race-hero__actions">${replayButton(round, { label: "Watch highlights" })}${viewerButton(round)}</div>`
+          : round.replay ? `<div class="race-hero__actions">${replayButton(round, { label: "Watch replay" })}</div>` : ""}
       </div>
       <div class="race-hero__visual">${trackMap(round)}</div>
     </div>

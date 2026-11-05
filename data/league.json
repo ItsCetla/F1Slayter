@@ -70,6 +70,7 @@
           "lengthKm": 5.419,
           "start": "2026-10-22T20:45:00-04:00",
           "replay": "https://f1.cetla.dev/replays/player/?race=2026-10-22-losail",
+          "highlightsVideo": "https://youtu.be/HTMtAybddhI",
           "results": [
             {"driver": "rambo", "team": "Haas", "position": 1, "fastestLap": true},
             {"driver": "tn_pepe", "team": "Aston Martin", "position": 2},

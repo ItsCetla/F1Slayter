@@ -1,7 +1,7 @@
 import {
   parseVideo, parseStart, roundStatus, roundWinner, latestCompletedRound, nextRound, teamColor, pointsFor,
 } from "../league.js";
-import { initPage, esc, link, watchHref, flag, countryName, driverId, roundTitle, isTbd, fmt } from "../ui.js";
+import { initPage, esc, link, watchHref, viewerHref, flag, countryName, driverId, roundTitle, isTbd, fmt } from "../ui.js";
 
 // Spaced so it reads right inline; flex rows drop the spaces and use their gap.
 const SEP = ' <span class="rp-sep" aria-hidden="true">·</span> ';
@@ -79,8 +79,23 @@ function render({ league, season, params }) {
 
 // ---------- Helpers ----------
 
+// What this page plays for a round or session: its highlights video if it has one, else its replay.
+// Only a 3D replay with no highlights skips the page and opens the viewer.
 function videoOf(round) {
-  return round && round.replay ? parseVideo(round.replay) : null;
+  if (!round) return null;
+  if (round.highlightsVideo) return parseVideo(round.highlightsVideo);
+  return round.replay ? parseVideo(round.replay) : null;
+}
+
+// Under the highlights: the full race, in the 3D viewer or wherever its video is.
+function fullRaceLinks(item) {
+  if (!item.highlightsVideo || !item.replay) return "";
+  const viewer = viewerHref(item);
+  if (viewer) {
+    return `<div class="btn-row rp-full"><a class="btn" href="${viewer}">${PLAY_GLYPH}<span>Watch the full race in 3D</span></a></div>`;
+  }
+  const full = parseVideo(item.replay);
+  return full ? `<div class="btn-row rp-full">${externalLink(full, `Full race on ${hostName(full)}`, "btn")}</div>` : "";
 }
 
 function replayRounds(season) {
@@ -126,7 +141,7 @@ function wireThumbs(root) {
 }
 
 function thumb(round, video, tag = `R${round.round}`) {
-  const host = hostName(video);
+  const host = round.highlightsVideo && viewerHref(round) ? "Highlights · 3D" : hostName(video);
   const img = video.kind === "youtube"
     ? `<img data-thumb src="https://i.ytimg.com/vi/${esc(video.id)}/hqdefault.jpg" alt="Thumbnail for the ${esc(round.round ? roundTitle(round) : round.name)} replay" width="480" height="360" loading="lazy">`
     : "";
@@ -362,8 +377,8 @@ function stageHead(season, round, label = "") {
   </div>`;
 }
 
-function player(name, video) {
-  const title = `${name} replay`;
+function player(name, video, what = "replay") {
+  const title = `${name} ${what}`;
   if (video.kind === "youtube") {
     const src = `https://www.youtube-nocookie.com/embed/${encodeURIComponent(video.id)}?rel=0&start=${Math.max(0, video.start)}`;
     return `<div class="rp-player"><iframe src="${esc(src)}" title="${esc(title)}" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture" allowfullscreen loading="lazy" referrerpolicy="strict-origin-when-cross-origin"></iframe></div>`;
@@ -464,11 +479,12 @@ function playerView(league, season, round, video) {
   const embedded = video.kind !== "link";
   return `<section class="rp-stage band-dark">
       <div class="container">
-        ${stageHead(season, round, "Full race replay")}
+        ${stageHead(season, round, round.highlightsVideo ? "Race highlights" : "Full race replay")}
         <div class="rp-watch">
           <div class="rp-watch__main">
-            ${player(roundTitle(round), video)}
+            ${player(roundTitle(round), video, round.highlightsVideo ? "highlights" : "replay")}
             <p class="rp-open">${embedded ? "<span>Player not loading?</span>" : ""}${externalLink(video, `Open on ${hostName(video)}`)}</p>
+            ${fullRaceLinks(round)}
             ${steps(season, round)}
           </div>
           <div class="rp-watch__side">${tower(league, round)}</div>
@@ -487,14 +503,15 @@ function extraView(league, season, extra, video) {
       <div class="container">
         <div class="rp-stage__head">
           <a class="rp-back" href="${link("replays/")}">${CHEVRON.prev}<span>All replays</span></a>
-          <p class="kicker">${esc(season.label)} · Not a points race · Full replay</p>
+          <p class="kicker">${esc(season.label)} · Not a points race · ${extra.highlightsVideo ? "Highlights" : "Full replay"}</p>
           <h1 class="rp-stage__title">${esc(extra.name)}</h1>
           ${meta.length ? `<p class="rp-stage__meta">${meta.join(SEP)}</p>` : ""}
         </div>
         <div class="rp-watch rp-watch--solo">
           <div class="rp-watch__main">
-            ${player(extra.name, video)}
+            ${player(extra.name, video, extra.highlightsVideo ? "highlights" : "replay")}
             <p class="rp-open">${video.kind !== "link" ? "<span>Player not loading?</span>" : ""}${externalLink(video, `Open on ${hostName(video)}`)}</p>
+            ${fullRaceLinks(extra)}
           </div>
         </div>
       </div>

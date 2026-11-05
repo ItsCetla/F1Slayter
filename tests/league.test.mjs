@@ -187,6 +187,28 @@ test("replay links: only http(s) survive, known hosts parse for embedding", () =
   assert.equal(parseVideo("not a url"), null);
 });
 
+test("highlights videos sit beside the replay, and only http(s) survive", () => {
+  const l = createLeague({
+    drivers: [],
+    seasons: [{ id: "x", label: "X", year: 1,
+      extras: [{ id: "pre", name: "Pre", highlightsVideo: "javascript:alert(1)" }],
+      rounds: [
+        { round: 1, replay: "https://f1.cetla.dev/replays/player/?race=r1", highlightsVideo: "https://youtu.be/HTMtAybddhI", results: [] },
+        { round: 2, highlightsVideo: "data:text/html,x", results: [] },
+      ] }],
+  });
+  const [r1, r2] = l.seasons[0].rounds;
+  assert.equal(parseVideo(r1.highlightsVideo).id, "HTMtAybddhI");
+  assert.equal(parseVideo(r1.replay).kind, "pitwall");
+  assert.equal(r2.highlightsVideo, undefined);
+  assert.equal(l.seasons[0].extras[0].highlightsVideo, undefined);
+  assert.equal(l.issues.filter((i) => i.includes("highlightsVideo")).length, 2);
+  // Season 2 Qatar has Eric's highlights and its 3D replay.
+  const qatar = league.season("season-2").rounds[0];
+  assert.equal(parseVideo(qatar.highlightsVideo).kind, "youtube");
+  assert.equal(parseVideo(qatar.replay).kind, "pitwall");
+});
+
 test("extras: sessions outside the rounds are kept, checked and never counted", () => {
   const l = createLeague({
     drivers: [],

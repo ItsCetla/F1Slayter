@@ -1,0 +1,108 @@
+{
+ "_about": "Season 2 results for data/league.json, read from each race's own classification (the game's Final Classification). Paste each round's \"results\" (and \"replay\") into that round. Positions are overall, out of all 22 cars. The race's fastest lap (all cars, AI included) is marked fastestLap. tn_pepe and lt_seagull are not on the site's drivers list yet: add them (aliases TN_PePe; Lt_Seagull and LT.Seagull, the same driver under two spellings), or change the id if they race under another one (Lt_Seagull drove the Mercedes, which is cbreezyll's seat in the Season 2 entries). Until then the site leaves those two lines out. TheSlayterr-ttv was disqualified by the game at the flag in round 2, with no reason given and no penalty or warning in the data: position null, so the site gives no points. Eric's stewards' report rescinded it to P17, which scores nothing either; set 17 if the league goes with that.",
+ "season": "season-2",
+ "rounds": [
+  {
+   "round": 1,
+   "name": "Qatar",
+   "replay": "https://f1.cetla.dev/replays/player/?race=2026-10-22-losail",
+   "results": [
+    {
+     "driver": "rambo",
+     "team": "Haas",
+     "position": 1,
+     "fastestLap": true
+    },
+    {
+     "driver": "tn_pepe",
+     "team": "Aston Martin",
+     "position": 2
+    },
+    {
+     "driver": "theslayterr-ttv",
+     "team": "McLaren",
+     "position": 3
+    },
+    {
+     "driver": "mitch",
+     "team": "Audi",
+     "position": 4
+    },
+    {
+     "driver": "itscetla",
+     "team": "Red Bull",
+     "position": 5
+    },
+    {
+     "driver": "izzy",
+     "team": "Cadillac",
+     "position": 6
+    },
+    {
+     "driver": "jack",
+     "team": "Alpine",
+     "position": 7
+    },
+    {
+     "driver": "lt_seagull",
+     "team": "Mercedes",
+     "position": 14
+    },
+    {
+     "driver": "fleshtorpedo",
+     "team": "Racing Bulls",
+     "position": 21
+    }
+   ]
+  },
+  {
+   "round": 2,
+   "name": "United States",
+   "replay": "https://f1.cetla.dev/replays/player/?race=2026-10-29-austin",
+   "results": [
+    {
+     "driver": "rambo",
+     "team": "Haas",
+     "position": 1,
+     "fastestLap": true
+    },
+    {
+     "driver": "tn_pepe",
+     "team": "Aston Martin",
+     "position": 2
+    },
+    {
+     "driver": "lt_seagull",
+     "team": "Mercedes",
+     "position": 4
+    },
+    {
+     "driver": "itscetla",
+     "team": "Red Bull",
+     "position": 8
+    },
+    {
+     "driver": "jack",
+     "team": "Alpine",
+     "position": 11
+    },
+    {
+     "driver": "mitch",
+     "team": "Audi",
+     "position": 18
+    },
+    {
+     "driver": "fleshtorpedo",
+     "team": "Racing Bulls",
+     "position": 19
+    },
+    {
+     "driver": "theslayterr-ttv",
+     "team": "McLaren",
+     "position": null,
+     "status": "DSQ"
+    }
+   ]
+  }
+ ]
+}

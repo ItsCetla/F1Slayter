@@ -23,7 +23,7 @@
   },
   "drivers": [
     {"id": "rambo", "name": "Rambo", "code": "RAM", "aliases": ["TasteThebo", "SirTasteTheRambo"]},
-    {"id": "cbreezyll", "name": "Cbreezyll", "code": "CBZ", "aliases": ["Cbreezy"]},
+    {"id": "cbreezyll", "name": "Cbreezyll", "code": "CBZ", "aliases": ["Cbreezy", "Lt_Seagull", "LT.Seagull"]},
     {"id": "comanderhp", "name": "ComanderHP", "code": "CHP"},
     {"id": "theslayterr-ttv", "name": "TheSlayterr-ttv", "code": "SLY", "aliases": ["Slayterr", "TheSlayterr-TV"]},
     {"id": "itscetla", "name": "ItsCetla", "code": "CET", "aliases": ["Cetla"]},
@@ -34,7 +34,8 @@
     {"id": "izzy", "name": "Izzy", "code": "IZZ", "aliases": ["Izzy Hunter"]},
     {"id": "kickstartmykart", "name": "KickStartMyKart", "code": "KIC", "aliases": ["KickStart"]},
     {"id": "fleshtorpedo", "name": "FleshTorpedo", "code": "FLE", "aliases": ["Flesh Torpedo"]},
-    {"id": "hdzsanti", "name": "HdzSanti", "code": "HDZ", "aliases": ["Santi"]}
+    {"id": "hdzsanti", "name": "HdzSanti", "code": "HDZ", "aliases": ["Santi"]},
+    {"id": "tn_pepe", "name": "TN_PePe", "code": "PEP", "aliases": ["TN_PePe"]}
   ],
   "seasons": [
     {
@@ -43,7 +44,8 @@
       "year": 2026,
       "status": "active",
       "extras": [
-        {"id": "preseason", "name": "Preseason practice", "short": "PRE", "circuit": "Lusail International Circuit", "country": "QA", "start": "2026-10-08T21:18:00-04:00", "replay": "https://f1.cetla.dev/replays/player/?race=preseason-2026"}
+        {"id": "preseason", "name": "Preseason practice", "short": "PRE", "circuit": "Lusail International Circuit", "country": "QA", "start": "2026-10-08T21:18:00-04:00", "replay": "https://f1.cetla.dev/replays/player/?race=preseason-2026"},
+        {"id": "league-night-oct-15", "name": "League night", "short": "LN", "circuit": "Lusail International Circuit", "country": "QA", "start": "2026-10-15T20:45:00-04:00", "replay": "https://f1.cetla.dev/replays/player/?race=2026-10-15-losail"}
       ],
       "entries": [
         {"driver": "itscetla", "team": "Red Bull"},
@@ -67,7 +69,18 @@
           "laps": 29,
           "lengthKm": 5.419,
           "start": "2026-10-22T20:45:00-04:00",
-          "results": []
+          "replay": "https://f1.cetla.dev/replays/player/?race=2026-10-22-losail",
+          "results": [
+            {"driver": "rambo", "team": "Haas", "position": 1, "fastestLap": true},
+            {"driver": "tn_pepe", "team": "Aston Martin", "position": 2},
+            {"driver": "theslayterr-ttv", "team": "McLaren", "position": 3},
+            {"driver": "mitch", "team": "Audi", "position": 4},
+            {"driver": "itscetla", "team": "Red Bull", "position": 5},
+            {"driver": "izzy", "team": "Cadillac", "position": 6},
+            {"driver": "jack", "team": "Alpine", "position": 7},
+            {"driver": "cbreezyll", "team": "Mercedes", "position": 14},
+            {"driver": "fleshtorpedo", "team": "Racing Bulls", "position": 21}
+          ]
         },
         {
           "round": 2,
@@ -79,7 +92,17 @@
           "lengthKm": 5.513,
           "start": "2026-10-29T20:45:00-04:00",
           "trackImage": "assets/tracks/united-states.webp",
-          "results": []
+          "replay": "https://f1.cetla.dev/replays/player/?race=2026-10-29-austin",
+          "results": [
+            {"driver": "rambo", "team": "Haas", "position": 1, "fastestLap": true},
+            {"driver": "tn_pepe", "team": "Aston Martin", "position": 2},
+            {"driver": "cbreezyll", "team": "Mercedes", "position": 4},
+            {"driver": "itscetla", "team": "Red Bull", "position": 8},
+            {"driver": "jack", "team": "Alpine", "position": 11},
+            {"driver": "mitch", "team": "Audi", "position": 18},
+            {"driver": "theslayterr-ttv", "team": "McLaren", "position": 17},
+            {"driver": "fleshtorpedo", "team": "Racing Bulls", "position": 19}
+          ]
         },
         {
           "round": 3,

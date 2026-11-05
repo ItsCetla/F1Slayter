@@ -284,12 +284,21 @@
   /* ---- the deck: play, speed, the clock, and the scrubber with every event on it */
   footer.deck { grid-area: deck; padding: 0 10px 10px; display: grid; grid-template-columns: auto minmax(0, 1fr); gap: 4px 14px; align-items: center; }
   .transport { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-  .playbtn { min-width: 98px; }
-  .clockbox { display: flex; flex-direction: column; min-width: 104px; }
+  /* (everything left of the scrubber is a fixed width: a label that grew, "FORMATION LAP", pushed the scrubber over and
+     back as it came and went, and everything on it jumped with it) */
+  .playbtn { width: 104px; }
+  .clipbox { display: flex; align-items: center; gap: 6px; margin-left: auto; }
+  .clipbox .btn { padding: 5px 10px; font-size: 12.5px; }
+  .clipbox .btn.on { border-color: #f5a623; color: #f5a623; }
+  .clipbox span { font-size: 12px; color: var(--muted); white-space: nowrap; }
+  .exportbox select { flex: 1; min-width: 0; background: rgba(255, 255, 255, 0.06); color: inherit; border: 1px solid rgba(255, 255, 255, 0.2); border-radius: 6px; padding: 5px 8px; }
+  .clockbox { display: flex; flex-direction: column; width: 112px; flex: none; }
   .clockbox b { font-size: 23px; font-weight: 900; line-height: 1; }
-  .clockbox span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap; }
-  .timeline { position: relative; height: 54px; touch-action: none; cursor: pointer; }
+  .clockbox span { font-size: 11px; color: var(--muted); text-transform: uppercase; letter-spacing: 0.05em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+  .timeline { position: relative; height: 52px; touch-action: none; cursor: ew-resize; user-select: none; -webkit-user-select: none; }
+  .timeline.dragging { cursor: grabbing; }
   .timeline canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+  .timeline .tip { pointer-events: none; white-space: nowrap; }
   .legend { grid-column: 1 / -1; display: flex; gap: 4px 12px; flex-wrap: wrap; font-size: 11.5px; color: var(--muted); }
   .legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 4px; vertical-align: middle; }
 
@@ -404,7 +413,8 @@
     <div class="stagenote" id="stageNote" hidden></div>
     <div class="exportbox" id="exportBox" hidden>
       <h3>EXPORT VIDEO</h3>
-      <div class="row"><span>What</span><div class="seg" id="exWhat"><button type="button" data-v="reel" class="on" title="the highlights, one after another: about a quarter of an hour for a race">Whole reel</button><button type="button" data-v="one">One highlight</button><button type="button" data-v="race" title="the whole race as a broadcast, from the formation lap to the flag: replays, and what the hosts have for the quiet stretches. Three quarters of an hour of film takes a quarter of an hour to make">Whole race</button></div></div>
+      <div class="row"><span>What</span><div class="seg" id="exWhat"><button type="button" data-v="reel" class="on" title="the highlights, one after another: about a quarter of an hour for a race">Whole reel</button><button type="button" data-v="one">One highlight</button><button type="button" data-v="race" title="the whole race as a broadcast, from the formation lap to the flag: replays, and what the hosts have for the quiet stretches. Three quarters of an hour of film takes a quarter of an hour to make">Whole race</button><button type="button" data-v="clip" id="exWhatClip" title="a stretch you marked on the timeline and saved (the Start / End buttons by the clock), from the camera you had" hidden>Clip</button></div></div>
+      <div class="row" id="exClipRow" hidden><span>Clip</span><select id="exClip"></select><button class="btn" id="exClipDel" type="button" title="Forget this clip">Delete</button></div>
       <div class="row"><span>Size</span><div class="seg" id="exSize"><button type="button" data-v="720">720p</button><button type="button" data-v="1080" class="on">1080p</button><button type="button" data-v="1440" title="2560 x 1440: every pixel of a 1440p screen. Nearly twice the picture of 1080p, and about twice the file and the wait">1440p</button><button type="button" data-v="2160" title="3840 x 2160: four times the picture of 1080p, and about four times the file and the wait">4K</button></div></div>
       <div class="row"><span>Frames</span><div class="seg" id="exFps"><button type="button" data-v="30" class="on">30 a second</button><button type="button" data-v="60">60 a second</button></div></div>
       <div class="row"><span>File</span><div class="seg" id="exQuality"><button type="button" data-v="web" class="on" title="well under half the size: right for putting on a website or sending to someone">Smaller</button><button type="button" data-v="best" title="for keeping, for a big screen, or for a site that re-encodes what you upload (YouTube)">Sharpest</button></div></div>
@@ -526,6 +536,12 @@
     <button id="nextEv" class="btn icon" type="button" title="The next highlight (.)" aria-label="Next highlight"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M11 2h2v12h-2zM2 2v12l8-6z" fill="currentColor"/></svg></button>
     <div class="seg" id="speeds" role="group" aria-label="Playback speed"></div>
     <div class="clockbox"><b id="clock" class="num">0:00</b><span id="clockLabel">Session time</span></div>
+    <div class="clipbox" id="clipBox" hidden>
+      <button id="clipIn" class="btn ghost" type="button" title="Where a clip starts: the moment now ([)">[ Start</button>
+      <button id="clipOut" class="btn ghost" type="button" title="Where it ends: the moment now (])">End ]</button>
+      <button id="clipSave" class="btn" type="button" title="Keep the marked stretch as a clip, filmed from the camera you have now and following the car you are following. Export video can then make it" disabled>Save clip</button>
+      <span id="clipNote"></span>
+    </div>
   </div>
   <div class="timeline" id="timelineBox">
     <canvas id="timeline"></canvas>
@@ -568,7 +584,7 @@ function bytes(b64) {
   return u;
 }
 const TYPES = { x: Int16Array, z: Int16Array, speed: Uint16Array, throttle: Uint8Array, brake: Uint8Array, gear: Int8Array,
-                y: Int16Array, yaw: Int16Array, pitch: Int16Array, roll: Int16Array, steer: Int8Array, rpm: Uint8Array,
+                y: Int16Array, yaw: Int16Array, pitch: Int16Array, roll: Int16Array, steer: Int8Array, rpm: Uint8Array, slip: Int8Array,
                 fuel: Uint16Array, fuelLaps: Int16Array, ers: Uint16Array, ersOut: Uint16Array, ersIn: Uint16Array };
 // a replay opened from Pit Wall carries its numbers as base64 text; a website's copy arrives with them unpacked already
 const typed = (b, Type) => (typeof b === "string" ? new Type(bytes(b).buffer) : b);
@@ -577,9 +593,25 @@ for (const k in D.ch) CH[k] = D.ch[k].map(b => typed(b, TYPES[k] || Uint8Array))
 for (const k in D.tower) TW[k] = D.tower[k].map(b => typed(b, Uint8Array));
 for (const k in D.stat || {}) ST[k] = D.stat[k].map(b => typed(b, TYPES[k] || Uint8Array));
 const GAP = (D.towerGap || []).map(b => typed(b, Uint16Array));
+const GRIP = D.grip ? { car: D.grip.car, lock: typed(D.grip.lock, Uint8Array), spin: typed(D.grip.spin, Uint8Array) } : null;      // the player's wheels: locking, spinning (slideOf)
 const CARS = D.cars.map(c => ({ ...c, name: (D.nameOverrides || {})[c.i] || c.name }));
 const BY = Object.fromEntries(CARS.map(c => [c.i, c]));
 const T0 = D.t0, DT = D.dt, N = D.frames, TEND = T0 + (N - 1) * DT;
+/* WHERE THE RACE'S RECORD STOPS. The game can stop sending while the recording goes on: at League Night every car
+   stood still from 2711.8 s while the recording ran on to 3032.3, each holding its last speed, so that its wheels
+   went on turning where it stood (Eric, 14 Oct 2026: "at the end of the highlights, the cars are stopped but the
+   wheels keep spinning, im assuming thats when data collection stops"). LIVE_END is the last moment anything in the
+   race moved. Past it the cars stand still (no speed) and their engines are not heard, and a film or the broadcast
+   whose hosts are still talking shows the race's biggest moments under them instead (the recap: RECAP). */
+const LIVE_END = (() => {
+  if (!CH.x || !CH.z) return TEND;
+  let last = 0;
+  for (let i = 0; i < CH.x.length; i++) {
+    const x = CH.x[i], z = CH.z[i];
+    for (let f = N - 1; f > last; f--) if (x[f] !== x[f - 1] || z[f] !== z[f - 1]) { last = f; break; }
+  }
+  return Math.min(TEND, T0 + (last + 1) * DT);
+})();
 const HL = Object.fromEntries(D.highlights.map(h => [h.id, h]));
 const KIND = {
   contact: ["Contact", C["k-contact"]], stewards: ["Stewards", C["k-stewards"]], fastest: ["Fastest lap", C["k-fast"]],
@@ -607,6 +639,7 @@ const esc = s => String(s ?? "").replace(/[&<>"]/g, c => ({ "&": "&amp;", "<": "
 const clamp = (v, a, b) => Math.max(a, Math.min(b, v));
 const pad = n => String(n).padStart(2, "0");
 const clock = t => { const s = Math.max(0, t); return `${Math.floor(s / 60)}:${pad(Math.floor(s % 60))}`; };
+let clipMark = { a: null, b: null };   // a clip being marked on the timeline (see "clips", by the export): here, before anything draws the timeline
 // what to show for a moment: a race counts from lights out (minus before it), anything else from the start of the recording
 const stamp = t => (D.session.race ? (t < 0 ? "−" + clock(-t) : clock(t)) : clock(t - T0));
 function lapTime(ms) {
@@ -706,11 +739,13 @@ function segment(id) {
     id, h, kind: spec.kind || (h ? h.kind : id),
     from: spec.from ?? h.from, to: spec.to ?? (h ? h.to : spec.from + 30),
     fill: !!spec.fill, screen: spec.screen || null, slack: spec.slack,      // (something for a quiet moment: see liveBuild)
+    reel: !!spec.reel,                     // (and one of those the reel has as well: see bcastRuns)
     lines: spec.lines || (h ? autoLines(h) : []),
     lower: spec.lower ?? (h ? autoLower(h) : null),
     card: spec.card || null,
     focus: follow ?? (h ? (h.cars.includes(D.player) ? D.player : h.cars[0]) : D.player), own: follow !== null,
     wide: !!spec.wide, hold: !!spec.hold, lap: spec.lap ?? (h ? h.lap : null),
+    opening: +spec.opening || 0,           // (seconds of the grid pass the segment opens with: replay3d.js gridAim)
     title: spec.title || spec.card || (h ? h.title : id),
   };
 }
@@ -758,7 +793,11 @@ function say(role, text, caption, token, clip) {
       audio.play().catch(done);
       return;
     }
-    if (!voiceOn || !window.speechSynthesis || token !== reelToken) { setTimeout(done, 900 + text.length * 48); return; }
+    // The browser's own voice speaks only when it is the one chosen for this host. A line the chosen voice never
+    // recorded (a highlight that is not in the reel: its lines were never sent to be voiced) is shown and not
+    // heard, where it used to be read out by the browser: Eric, 13 Oct 2026, "the voices snap to the robot if i
+    // click in certain places on the event scrubber".
+    if (!voiceOn || !window.speechSynthesis || token !== reelToken || voicePick[role] !== "browser") { setTimeout(done, 900 + text.length * 48); return; }
     guard = setTimeout(done, 2500 + text.length * 95);   // Chrome sometimes never fires onend
     const u = new SpeechSynthesisUtterance(text);
     const k = Math.max(0, ROLES.indexOf(role));
@@ -1558,6 +1597,8 @@ function storyNow() {                   // what the camera should be on at this 
     shot = (pair ? (flip ? ["duo", "chase", "duo", "tv"] : ["duo", "tv", "duo", "chase"])      // (two being talked about: the pair, and the first of them between times)
       : flip ? ["chase", "tv", "heli", "tv"] : ["tv", "chase", "tv", "heli"])[turn % 4];         // (each new driver opens on the other kind of shot from the last)
   }
+  // (a segment with an opening, the broadcast's first: the grid pass for its first seconds, replay3d.js gridAim)
+  if (seg.opening && T >= seg.from - 1 && T < seg.from + seg.opening) shot = "grid";
   return { seg, beat, cars, shot, partner: shot === "duo" ? cars[1] : null, tight: !!(beat || name || after), key, start, flip, left };
 }
 function storyBehind(a, b, t) {         // of two cars together on the road, the one behind
@@ -1846,8 +1887,108 @@ function drawScreen(g, W, H, show, t, top = 0) {     // top: how much of the pic
   draw(g, u, { x: x + 34 * u, y: y + 122 * u, w: pw - 68 * u, h: ph - 142 * u }, sc, show.since - BCAST.frame * 0.35, t);
   g.restore();
 }
+/* THE RECAP. Where the hosts are still talking after the record has stopped (LIVE_END), the picture does not hold on
+   cars standing still (Eric, 14 Oct 2026: "id like to fill in the end of that data with a smash cut of all the
+   biggest events during the race ... i dont want static cars on the road while the announcers wrap up"). The
+   broadcast's wipe takes the picture to the race's biggest moments, cut hard from one to the next in the order they
+   happened, under a RACE RECAP tag, with a flash of white on every cut, the hosts going on over it. Each moment is
+   shown from two cameras when there is time for it (the Commentary camera's turns: recapShot's n), a collision the
+   second time at half speed. The moments are the reel's (each segment's own: its highlight's, or the one its lines
+   call); when there is not room for them all, the biggest kinds go in. Its last seconds have the result over them.
+   A film has it (recapPlan, from where its race's clock passes the end of the record to where the part ends), and so
+   has the broadcast on the page (recapLive). */
+const RECAP = { least: 1.7, pace: 3.0, two: 3.4, most: 6, impact: 0.5, flash: 0.14, board: 6, lead: 0.62, apart: 8 };      // seconds: the shortest cut; the time a moment is given when there are enough; long enough for two cameras; the longest; collisions' speed; the flash; the result's time; where in a cut its moment falls; how far apart two moments must be
+const RECAP_RANK = { contact: 10, start: 9, finish: 8, overtake: 7, stewards: 6, retire: 6, moment: 5, safetycar: 5, fastest: 4, offtrack: 4, lockup: 3, pit: 2, pb: 2, speedtrap: 1 };
+let recapMoments = null, recapPage = null;
+function recapList() {                  // [{ seg, m: its moment, rank }] in the race's order (worked out once): the reel's moments, and the race's others worth seeing
+  if (recapMoments) return recapMoments;
+  recapMoments = [];
+  const fits = m => m != null && m >= T0 + 3 && m <= LIVE_END - 1.5, near = m => recapMoments.some(q => Math.abs(q.m - m) < RECAP.apart);
+  for (const seg of REEL) {             // the reel's, first: what the hosts thought worth a segment
+    if (seg.id === "intro" || seg.id === "outro" || seg.hold) continue;
+    let m = seg.h ? seg.h.t : null;
+    if (m == null) { const beats = storyBeats(seg), big = beats.find(b => b.cars.length > 1) || beats[0]; m = big ? big.m : null; }
+    if (fits(m) && !near(m)) recapMoments.push({ seg, m, rank: 20 + (RECAP_RANK[seg.kind] || 3) });
+  }
+  // and the race's own, where there is time for more: every pass, a touch with one of the league's drivers in it,
+  // and a league driver taking the flag (two AI cars rubbing, a steward's note and the like are left out)
+  const human = i => BY[i] && !BY[i].ai, extra = { overtake: 9, contact: 8, finish: 6 };
+  for (const h of D.highlights) {
+    if (!extra[h.kind] || !fits(h.t) || near(h.t) || !(h.cars || []).some(human)) continue;
+    const seg = segment(h.id);
+    if (seg) recapMoments.push({ seg, m: h.t, rank: extra[h.kind] });
+  }
+  recapMoments.sort((a, b) => a.m - b.m);
+  return recapMoments;
+}
+function recapClips(len) {              // the cuts that fill `len` seconds: [{ at: seconds into the recap, len, seg, p0: the moment of the race it begins on, rate, n, win }]
+  const all = recapList();
+  if (!all.length || len < RECAP.least) return [];
+  let pick = all;
+  const want = clamp(Math.round(len / RECAP.pace), 1, Math.floor(len / RECAP.least));      // (as many moments as there is time for at about three seconds each)
+  if (all.length > want) pick = all.slice().sort((a, b) => b.rank - a.rank || a.m - b.m).slice(0, want).sort((a, b) => a.m - b.m);
+  const order = pick.slice();             // (too few moments for the time even at the longest: round again, from other cameras)
+  while (order.length * RECAP.most < len) order.push(pick[order.length % pick.length]);
+  const each = len / order.length, out = [];
+  let n = 0;
+  order.forEach((q, k) => {
+    const impact = q.seg.kind === "contact", shots = each >= RECAP.two ? 2 : 1, one = each / shots;
+    for (let s = 0; s < shots; s++) {     // (the second camera on the same moment comes in on it a little later: the cut is to the moment again)
+      const rate = impact && s === shots - 1 ? RECAP.impact : 1, lead = s ? RECAP.lead * 0.7 : RECAP.lead;
+      const p0 = clamp(q.m - one * lead * rate, T0, LIVE_END - one * rate - 0.2);
+      out.push({ at: k * each + s * one, len: one, seg: q.seg, p0, rate, n, win: { seg: q.seg, from: 1e6 + n, off: Infinity, recap: true, cuts: [] } });
+      n++;
+    }
+  });
+  return out;
+}
+function recapShot(clips, s, len) {     // the cut being shown s seconds into a recap of `len` seconds: what bcastAt gives, of it
+  let c = clips[0];
+  for (const q of clips) if (q.at <= s) c = q;
+  const since = s - c.at, half = BCAST.wipe / 2;
+  return { recap: true, win: c.win, n: c.n, cut: { t: c.at, p: c.p0, rate: c.rate }, p: c.p0 + since * c.rate, slow: c.rate < 1, seg: c.seg,
+           wipe: s < half ? (s + half) / BCAST.wipe : null, flash: c.n > 0 ? clamp(1 - since / RECAP.flash, 0, 1) : 0, board: len - s < RECAP.board };
+}
+function recapPlan(show) {              // where a film's race clock passes the end of the record with the hosts still talking: show.recap = { part, tau0, len, clips }
+  show.recap = null;
+  const half = BCAST.wipe / 2;
+  show.parts.forEach((part, k) => {
+    if (show.recap) return;
+    let at0 = null;                     // (seconds into the part's sound at which its race clock reaches the end of the record)
+    if (part.live) { for (const sp of part.spans) if (at0 === null && sp.b > LIVE_END) at0 = sp.off + Math.max(0, LIVE_END - sp.a); }
+    else if (!part.seg.hold && part.seg.from + part.talk > LIVE_END) at0 = Math.max(0, LIVE_END - part.seg.from);
+    if (at0 === null) return;
+    // (to the end of the film, not of this part: every part after it is past the record too. Stopping at the part's end left the
+    // hosts' sign-off, a part of its own, over cars standing still: Eric, 30 Oct 2026, the last minute and 20 seconds of the Austin reel)
+    const tau0 = part.at + part.card.secs + LEAD + at0, len = show.total - tau0;
+    const clips = recapClips(len);
+    if (!clips.length) return;
+    show.recap = { part, tau0, len, clips };
+    part.sweeps = part.sweeps || [];
+    if (!part.sweeps.some(w => Math.abs(w - (at0 - half)) < 0.05)) part.sweeps.push(at0 - half);      // (the wipe's sound: its middle on the first cut; once, if this is worked out again)
+  });
+  return show;
+}
+function recapAt(show, tau) {           // the recap's picture `tau` seconds into a film, or null
+  const R = show.recap, half = BCAST.wipe / 2;
+  if (!R || tau < R.tau0 - half || tau >= R.tau0 + R.len) return null;
+  if (tau < R.tau0) return { recap: true, win: null, n: -1, cut: null, p: null, wipe: (tau - R.tau0 + half) / BCAST.wipe, flash: 0, board: false };      // (the wipe comes over the last of the record)
+  return recapShot(R.clips, tau - R.tau0, R.len);
+}
+function recapLive(t) {                 // the same for the broadcast on the page, by the race's clock (which goes on past the end of the record while the hosts talk)
+  const half = BCAST.wipe / 2;
+  if (t < LIVE_END - half) return null;
+  if (!recapPage) {
+    liveBuild();
+    const until = liveList.reduce((m, q) => Math.max(m, q.end), -1e9) + 1.5, len = Math.min(TEND, until) - LIVE_END;
+    recapPage = { len, clips: len >= RECAP.least ? recapClips(len) : [] };
+  }
+  if (!recapPage.clips.length || t >= LIVE_END + recapPage.len) return null;
+  if (t < LIVE_END) return { recap: true, win: { from: LIVE_END - half, off: Infinity, recap: true }, n: -1, cut: null, p: null, wipe: (t - LIVE_END + half) / BCAST.wipe, flash: 0, board: false };
+  return recapShot(recapPage.clips, t - LIVE_END, recapPage.len);
+}
 function drawAgain(g, W, H, show, top) {        // the tag in the corner while something is being shown again
-  const win = show.win, u = H / 1080, words = win.impact ? "IMPACT REPLAY" : "REPLAY", lap = D.session.race && show.p >= 0 ? leaderLap(show.p) : 0;
+  const win = show.win, u = H / 1080, words = win.recap ? "RACE RECAP" : win.impact ? "IMPACT REPLAY" : "REPLAY", lap = D.session.race && show.p >= 0 ? leaderLap(show.p) : 0;
   const small = `${show.p < 0 ? "BEFORE THE START" : lap ? `LAP ${lap}` : "EARLIER"}${show.slow ? " · HALF SPEED" : ""}`;
   g.save();
   g.font = `italic 900 ${34 * u}px ${FACE}`; g.textAlign = "right"; g.textBaseline = "middle";
@@ -1906,6 +2047,7 @@ function bcastDraw(show) {              // every frame, after the picture: the w
   g.clearRect(0, 0, W, H);
   if (bcastHand) drawWipe(g, W, H, hand);
   if (!show) { bcastWas = T; return; }
+  if (show.flash > 0) { g.fillStyle = `rgba(255,255,255,${(0.85 * show.flash).toFixed(3)})`; g.fillRect(0, 0, W, H); }      // (the recap's flash on a cut)
   if (show.p != null) drawAgain(g, W, H, show, ($("viewbar").getBoundingClientRect().bottom - r.top + 6) * dpr);      // (under the camera buttons, however many rows of them there are)
   if (show.screen) drawScreen(g, W, H, show, T, ($("viewbar").getBoundingClientRect().bottom - r.top + 4) * dpr);
   if (show.wipe != null) drawWipe(g, W, H, show.wipe);
@@ -2352,70 +2494,124 @@ const LAPMARKS = (() => {               // when the leader began each lap of a r
   }
   return out;
 })();
-const TL = { pad: 14, bar: 20 };        // how far the bar sits in from the ends, and down from the top
-let dragging = false;
+// Where a moment is, in words: before the lights the formation lap or the grid, then the leader's lap; outside a race, the session.
+function whereIn(t) {
+  if (!D.session.race) return "Session time";
+  if (t < 0) return formationAt(t) ? "Formation lap" : "On the grid";
+  return `Lap ${Math.min(leaderLap(t), D.session.totalLaps || 999)}${D.session.totalLaps ? " / " + D.session.totalLaps : ""}`;
+}
+/* THE SCRUBBER, made again on Eric's word (13 Oct 2026: "we need a better scrubber feature, its very clunky it needs
+   to be way easier to read and needs to be way smoother when dragging back and forth"). Top to bottom: the moments,
+   each a pin standing on the bar in its kind's colour (the reel's taller and edged in white); the bar, red up to now;
+   the laps, a band each with its number, the one now lit, and the formation lap shaded before the start. A line
+   through all of it is now. Dragging anywhere moves the moment, and the race is held still while it does (the hosts
+   and the engines with it: they used to start and stop with every move) and goes on from where it is let go; a pin
+   is played only by a click on it that does not move. */
+const TL = { pad: 14, bar: 23, pin: 4, laps: [31, 49] };      // in from the ends; the bar's middle; where the tallest pin's top is; the laps' band
+let dragging = false, tlHover = null, press = null;
 function renderTimeline() {
   const [ctx, W, H] = fit($("timeline"));
   ctx.clearRect(0, 0, W, H);
-  const X = t => TL.pad + (t - T0) / (TEND - T0) * (W - 2 * TL.pad), mid = TL.bar, px = X(T);
-  for (const seg of REEL) {             // the stretches the highlight reel plays
-    ctx.fillStyle = seg === activeSeg ? "rgba(225,6,0,0.5)" : "rgba(255,255,255,0.11)";
-    ctx.fillRect(X(seg.from), mid - 10, Math.max(3, X(seg.to) - X(seg.from)), 20);
+  const X = t => TL.pad + (t - T0) / (TEND - T0) * (W - 2 * TL.pad), mid = TL.bar, px = X(T), [l0, l1] = TL.laps;
+  ctx.font = `700 10.5px ${FACE0}`; ctx.textBaseline = "middle";
+  if (LAPMARKS.length > 2) {            // a race: a band for each lap, every other one lighter, the one now lit, its number in it where there is room
+    const ends = LAPMARKS.map(([, t]) => t).concat([TEND]), room = (W - 2 * TL.pad) * (ends[ends.length - 1] - ends[0]) / (TEND - T0) / LAPMARKS.length;
+    const every = room >= 15 ? 1 : room >= 7 ? 5 : 10, now = T >= 0 ? leaderLap(T) : 0;
+    if (T0 < 0) {                       // before the lights
+      const a = X(T0), b = X(Math.min(0, TEND));
+      ctx.fillStyle = "rgba(255,255,255,0.035)"; ctx.fillRect(a, l0, b - a, l1 - l0);
+      ctx.fillStyle = C.muted; ctx.textAlign = "center";
+      if (b - a > 74) ctx.fillText("FORMATION", (a + b) / 2, (l0 + l1) / 2 + 1); else if (b - a > 14) ctx.fillText("F", (a + b) / 2, (l0 + l1) / 2 + 1);
+    }
+    LAPMARKS.forEach(([lap, t], n) => {
+      const a = X(t), b = X(ends[n + 1]);
+      ctx.fillStyle = lap === now ? "rgba(225,6,0,0.28)" : lap % 2 ? "rgba(255,255,255,0.075)" : "rgba(255,255,255,0.03)";
+      ctx.fillRect(a, l0, Math.max(1, b - a), l1 - l0);
+      ctx.fillStyle = lap === 1 || lap % 5 === 0 ? C.muted : C.line; ctx.fillRect(Math.round(a), l0, 1, l1 - l0);
+      if (lap === 1 || lap % every === 0 || lap === now) {
+        ctx.fillStyle = lap === now ? "#fff" : C.muted;
+        if (every === 1 || lap === now) { ctx.textAlign = "center"; ctx.fillText(String(lap), (a + b) / 2, (l0 + l1) / 2 + 1); }
+        else { ctx.textAlign = "left"; ctx.fillText("L" + lap, a + 3, (l0 + l1) / 2 + 1); }
+      }
+    });
+  } else {                              // anything else: a mark every five minutes
+    ctx.fillStyle = C.muted; ctx.textAlign = "center";
+    const zero = D.session.race ? 0 : T0;
+    for (let m = 0; zero + m * 60 <= TEND; m += 5) { ctx.fillRect(Math.round(X(zero + m * 60)), l0, 1, 6); ctx.fillText(`${m}′`, X(zero + m * 60), (l0 + l1) / 2 + 3); }
   }
-  ctx.lineCap = "round"; ctx.lineWidth = 5;
+  for (const seg of REEL) {             // the stretches the highlight reel plays, behind the bar
+    ctx.fillStyle = seg === activeSeg ? "rgba(225,6,0,0.45)" : "rgba(255,255,255,0.12)";
+    ctx.fillRect(X(seg.from), mid - 7, Math.max(2, X(seg.to) - X(seg.from)), 14);
+  }
+  if (clipMark.a != null || clipMark.b != null) {      // a clip being marked (the Start / End buttons by the clock): its stretch in amber, a flag at each end
+    const a = clipMark.a ?? clipMark.b, b = clipMark.b ?? clipMark.a;
+    ctx.fillStyle = "rgba(245,166,35,0.32)"; ctx.fillRect(X(Math.min(a, b)), mid - 9, Math.max(2, Math.abs(X(b) - X(a))), 18);
+    ctx.fillStyle = "#f5a623";
+    for (const t of [clipMark.a, clipMark.b]) if (t != null) ctx.fillRect(Math.round(X(t)) - 1, mid - 13, 2.5, 26);
+  }
+  ctx.lineCap = "round"; ctx.lineWidth = 6;
   ctx.strokeStyle = C.line; ctx.beginPath(); ctx.moveTo(TL.pad, mid); ctx.lineTo(W - TL.pad, mid); ctx.stroke();
   ctx.strokeStyle = C.red; ctx.beginPath(); ctx.moveTo(TL.pad, mid); ctx.lineTo(px, mid); ctx.stroke();
-  const inReel = new Set(REEL.map(s => s.id));
-  for (const h of D.highlights) {
-    const color = (KIND[h.kind] || [h.kind, C.ink])[1], big = inReel.has(h.id), x = X(h.t);
-    ctx.beginPath(); ctx.arc(x, mid, big ? 5.5 : 3, 0, Math.PI * 2); ctx.fillStyle = color; ctx.fill();
-    if (big) { ctx.lineWidth = 1.5; ctx.strokeStyle = "#fff"; ctx.stroke(); }
+  const inReel = new Set(REEL.map(s => s.id)), pins = D.highlights.map(h => [h, inReel.has(h.id)]).sort((a, b) => a[1] - b[1] || (a[0] === tlHover) - (b[0] === tlHover));
+  for (const [h, big] of pins) {        // (the reel's, and the one under the pointer, drawn last: over the others)
+    const color = (KIND[h.kind] || [h.kind, C.ink])[1], x = X(h.t), hot = h === tlHover;
+    const top = hot ? 1 : big ? TL.pin : TL.pin + 6, wide = hot ? 6 : big ? 4 : 3, foot = mid - 3;
+    ctx.fillStyle = big || hot ? "#fff" : "rgba(10,10,14,0.7)";
+    ctx.beginPath(); ctx.roundRect(x - wide / 2 - 1, top - 1, wide + 2, foot - top + 2, 2); ctx.fill();
+    ctx.fillStyle = color;
+    ctx.beginPath(); ctx.roundRect(x - wide / 2, top, wide, foot - top, 1.5); ctx.fill();
   }
-  ctx.beginPath(); ctx.arc(px, mid, 7, 0, Math.PI * 2); ctx.fillStyle = "#fff"; ctx.fill();
+  ctx.fillStyle = "rgba(0,0,0,0.5)"; ctx.fillRect(Math.round(px) - 1, 0, 3, l1);      // now: a line through all of it, and the knob on the bar
+  ctx.fillStyle = "#fff"; ctx.fillRect(Math.round(px) - 0.5, 0, 1.5, l1);
+  ctx.beginPath(); ctx.arc(px, mid, dragging ? 9 : 7, 0, Math.PI * 2); ctx.fillStyle = "#fff"; ctx.fill();
   ctx.lineWidth = 2.5; ctx.strokeStyle = C.red; ctx.stroke();
-  ctx.font = `600 11px ${FACE0}`; ctx.textAlign = "center"; ctx.textBaseline = "alphabetic";
-  if (LAPMARKS.length > 2) {            // a race counts in laps: a tick for each, a number every fifth
-    const every = W < 560 ? 10 : 5;
-    for (const [lap, t] of LAPMARKS) {
-      const major = lap === 1 || lap % every === 0;
-      ctx.fillStyle = major ? C.muted : C.line; ctx.fillRect(Math.round(X(t)), mid + 12, 1, major ? 6 : 4);
-      if (major) ctx.fillText("L" + lap, X(t), H - 3);
-    }
-  } else {
-    ctx.fillStyle = C.muted;
-    const zero = D.session.race ? 0 : T0;      // minute marks count from lights out in a race
-    for (let m = 0; zero + m * 60 <= TEND; m += 5) ctx.fillText(`${m}′`, X(zero + m * 60), H - 3);
-  }
-  ctx.textAlign = "left";
+  ctx.textAlign = "left"; ctx.textBaseline = "alphabetic";
 }
 function timelineHit(e) {
-  const r = $("timeline").getBoundingClientRect(), mx = e.clientX - r.left, wide = r.width - 2 * TL.pad;
+  const r = $("timeline").getBoundingClientRect(), mx = e.clientX - r.left, my = e.clientY - r.top, wide = r.width - 2 * TL.pad;
   const t = T0 + clamp((mx - TL.pad) / wide, 0, 1) * (TEND - T0);
-  let best = null, bd = 7;
-  for (const h of D.highlights) { const d = Math.abs(TL.pad + (h.t - T0) / (TEND - T0) * wide - mx); if (d < bd) { bd = d; best = h; } }
-  if (Math.abs(e.clientY - r.top - TL.bar) > 12) best = null;      // a dot is only meant when the pointer is on the bar
+  let best = null, bd = 6;
+  if (my <= TL.bar + 8) for (const h of D.highlights) { const d = Math.abs(TL.pad + (h.t - T0) / (TEND - T0) * wide - mx); if (d < bd) { bd = d; best = h; } }      // (a pin is meant only up among the pins and on the bar: below it, the laps are for dragging)
   return { t, h: best, mx, wide: r.width };
 }
 const tlBox = $("timelineBox");
+function tlTip(text, x, wide) {
+  const tip = $("tlTip");
+  tip.style.display = "block"; tip.textContent = text;
+  tip.style.left = clamp(x - tip.offsetWidth / 2, 0, wide - tip.offsetWidth) + "px";
+  tip.style.top = "-32px";
+}
+function tlDrag(on) {
+  if (on === dragging) return;
+  dragging = on; tlBox.classList.toggle("dragging", on);
+  if (on) { press.was = playing; setPlaying(false); }       // (held still while dragged: the hosts and the engines stop)
+  else if (press && press.was) setPlaying(true);           // and on again from where it was let go
+}
 tlBox.addEventListener("pointerdown", e => {
+  if (e.pointerType === "mouse" && e.button !== 0) return;
   const hit = timelineHit(e);
   stopReel(); $("cta").hidden = true;
-  if (hit.h && e.pointerType !== "touch") playOne(REEL.find(s => s.id === hit.h.id) || segment(hit.h.id));      // a finger scrubs; a mouse can pick a dot
-  else { dragging = true; try { tlBox.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ } seek(hit.t); }
+  press = { x: e.clientX, h: e.pointerType === "touch" ? null : hit.h, was: false };      // (a finger always drags)
+  try { tlBox.setPointerCapture(e.pointerId); } catch (err) { /* older browsers */ }
+  if (!press.h) { tlDrag(true); seek(hit.t); tlTip(`${whereIn(hit.t)} · ${stamp(hit.t)}`, hit.mx, hit.wide); }
 });
 tlBox.addEventListener("pointermove", e => {
-  const hit = timelineHit(e), tip = $("tlTip");
-  if (dragging) seek(hit.t);
-  if (e.pointerType === "touch" && !dragging) return;
-  tip.style.display = "block";
-  tip.textContent = hit.h && !dragging ? `${hit.h.title.replace("Player One", name(D.player))} · lap ${hit.h.lap ?? "—"} · ${stamp(hit.h.t)} — click to play` : stamp(hit.t);
-  tip.style.left = clamp(hit.mx - tip.offsetWidth / 2, 0, hit.wide - tip.offsetWidth) + "px";
-  tip.style.top = "-32px";
+  const hit = timelineHit(e);
+  if (press && !dragging && Math.abs(e.clientX - press.x) > 4) tlDrag(true);      // a press on a pin that moves is a drag after all
+  if (dragging) { seek(hit.t); tlHover = null; tlTip(`${whereIn(hit.t)} · ${stamp(hit.t)}`, hit.mx, hit.wide); return; }
+  if (e.pointerType === "touch") return;
+  tlHover = hit.h;
+  tlBox.style.cursor = hit.h ? "pointer" : "";
+  tlTip(hit.h ? `${hit.h.title.replace("Player One", name(D.player))} · lap ${hit.h.lap ?? "—"} · ${stamp(hit.h.t)} · click to play` : `${whereIn(hit.t)} · ${stamp(hit.t)}`, hit.mx, hit.wide);
 });
-const tlDone = () => { dragging = false; $("tlTip").style.display = "none"; };
+const tlDone = e => {
+  if (press && !dragging && press.h && e.type === "pointerup") playOne(REEL.find(s => s.id === press.h.id) || segment(press.h.id));      // a click on a pin
+  tlDrag(false); press = null; tlHover = null;
+  $("tlTip").style.display = "none";
+};
 tlBox.addEventListener("pointerup", tlDone);
 tlBox.addEventListener("pointercancel", tlDone);
-tlBox.addEventListener("pointerleave", () => { if (!dragging) $("tlTip").style.display = "none"; });
+tlBox.addEventListener("pointerleave", () => { if (!press) { tlHover = null; $("tlTip").style.display = "none"; } });
 function stepEvent(dir) {               // the highlight before or after this moment, played as the reel plays it
   const list = (REEL.length ? REEL : D.highlights.map(h => segment(h.id)).filter(Boolean)).slice().sort((a, b) => a.from - b.from);
   const here = activeSeg ? activeSeg.from : T;
@@ -2523,6 +2719,8 @@ window.addEventListener("keydown", e => {
   else if (e.key === ".") stepEvent(1);
   else if (e.key.toLowerCase() === "h") playReel(0);
   else if (e.key.toLowerCase() === "f") $("full").click();
+  else if (e.key === "[" && !$("clipBox").hidden) $("clipIn").click();       // (a clip's start and end: see "clips")
+  else if (e.key === "]" && !$("clipBox").hidden) $("clipOut").click();
 });
 
 // ------------------------------------------------------------------ export: this race, packed for the website's player
@@ -2548,10 +2746,10 @@ $("webGo").onclick = async () => {
 };
 
 // ------------------------------------------------------------------ loop
-$("legend").innerHTML = "<span>Timeline (click a dot to play it):</span>" + [KIND.contact, KIND.stewards, ["Fastest lap / personal best", C["k-fast"]],
+$("legend").innerHTML = "<span>Drag the bar to move through it · click a pin to play that moment:</span>" + [KIND.contact, KIND.stewards, ["Fastest lap / personal best", C["k-fast"]],
   KIND.moment, KIND.offtrack, KIND.speedtrap].concat(D.session.race ? [KIND.overtake, KIND.pit, ["Start / flag", C["k-flag"]]] : [])
   .map(([label, color]) => `<span><i style="background:${color}"></i>${label}</span>`).join("")
-  + `<span>· white ring = in the highlight reel</span>`;
+  + `<span>· tall pin edged in white = in the highlight reel</span>`;
 $("title").textContent = D.title || `${D.session.type} · ${D.session.track}`;
 $("subtitle").textContent = `${CARS.length} cars · ${D.session.length} m · ${["clear", "light cloud", "overcast", "light rain", "heavy rain", "storm"][D.session.weather] || ""} · track ${D.session.trackTemp}° / air ${D.session.airTemp}°`;
 setSpeed(1);
@@ -2602,7 +2800,7 @@ document.addEventListener("stage3d-lost", () => {
   if (!document.hidden) return setTimeout(again, 500);
   document.addEventListener("visibilitychange", function back() { if (!document.hidden) { document.removeEventListener("visibilitychange", back); again(); } });
 });
-let towerAt = 0, slowFor = 0;
+let towerAt = 0, slowFor = 0, recapCutLive = -2;
 function governor(dtSec) {              // a machine that can't keep up gets a lighter picture, not a slide show: bloom first, then shadows
   if (!view3d || !window.Stage3D || document.hidden) { slowFor = 0; return; }
   slowFor = dtSec > 0.045 ? slowFor + dtSec : Math.max(0, slowFor - dtSec * 2);
@@ -2620,12 +2818,17 @@ function tick(now, manual) {
     if (T >= TEND) { T = TEND; setPlaying(false); }
   }
   put("clock", stamp(T));
-  put("clockLabel", !D.session.race ? "Session time" : T < 0 ? (formationAt(T) ? "Formation lap · to lights out" : "To lights out")
-    : `Lap ${Math.min(leaderLap(T), D.session.totalLaps || 999)}${D.session.totalLaps ? " of " + D.session.totalLaps : ""} · race time`);
+  put("clockLabel", whereIn(T));
   // a broadcast showing something again: the picture, whose car it is, its panel and what is heard are of that moment
   // of the race (the clock is put back for them); the race's clock, the tower and the hosts go on
-  const live = T, show = bcastOn() ? (liveBuild(), bcastAt(T)) : null, again = show && show.p != null ? clamp(show.p, T0, TEND) : null;
+  // (past the end of the record, while the hosts are still talking: the recap, as a film has it)
+  const live = T, show = bcastOn() ? (liveBuild(), bcastAt(T) || recapLive(T)) : activeSeg && playing && T > LIVE_END - BCAST.wipe / 2 ? recapLive(T) : null;
+  const again = show && show.p != null ? clamp(show.p, T0, TEND) : null;
   bcastShow = show;
+  if (show && show.recap && show.n !== recapCutLive) {
+    recapCutLive = show.n;
+    if (show.n >= 0) { if (window.Stage3D) Stage3D.cut(); if (!bcastOn() && focus !== show.seg.focus) { focus = show.seg.focus; towerKey = ""; } }
+  }
   if (now - towerAt > 200) { renderTower(); renderControl(); if (again !== null) T = again; carSlow(); T = live; towerAt = now; }
   if (again !== null) T = again;
   storyStep();                          // (the Commentary camera says whose car it is, before anything is drawn of it)
@@ -2636,6 +2839,8 @@ function tick(now, manual) {
   if (again !== null) T = again;
   if (view3d && window.Stage3D) { Stage3D.render(T, dtSec); if (building) { building = false; $("stageNote").hidden = true; } } else renderMap(dtSec);
   engineStep(dtSec);                    // (after the picture: the engines are heard from where its camera has just been put)
+  rumbleStep();                         // (and the kerbs, from the pod)
+  screechStep();                        // (and the tyres, where they are sliding)
   renderTrace();
   T = live;
   bcastDraw(show);
@@ -2646,7 +2851,58 @@ function tick(now, manual) {
 // ------------------------------------------------------------------ the 3D view (replay3d.js)
 // It needs the track rebuilt in 3D and the cars' heights and attitudes, which older replays don't carry.
 let view3d = false, warm3d = false, building = false;
+/* THE CARS' OWN LIGHTS, as a 2026 car's work (Eric, 14 Oct 2026, with photographs of them lit at night and a
+   summary of the rules: "the rear red light on the cars need to be more accurate to the real functions and have that
+   crisp bright shine to it"). A Formula 1 car has no brake light. Its red light in the middle of the crash structure
+   (a ring of LEDs) and the strips down its rear wing's endplates show, the first that applies:
+     - stopped or crawling on track (under 20 km/h, out of the pit lane, once the race is running): flashing
+     - the pit lane speed limiter (in the pit lane): flashing
+     - a safety car or a virtual one out: flashing, slower
+     - rain: flashing all the time
+     - at full throttle, the electric motor: one flash a second if it is giving less than all it has, two if it is
+       giving nothing, and fast flashing if the battery is being charged while the engine is flat out
+   and the amber lights on its mirrors: lit while it sits in neutral on the grid, flashing when it is stopped or
+   crawling on track. Worked out from the race's own records and by its clock, so a film shows it the same every
+   time. (The game's cars are 2025's: their electric motor gives at most 120 kW, and the battery is charged by the
+   turbocharger too, so "charging flat out" here is the battery's charge going up at full throttle.) */
+const LIGHTS = { slow: 20, flat: 95, kw: 120, some: 5 };      // km/h; throttle per cent that is flat out; the electric motor's most and least that counts, kW
+const SC_SPANS = (() => {               // [from, to] of every stretch with a safety car (1) or a virtual one (2) out
+  const out = [];
+  let open = null;
+  for (const e of D.events || []) {
+    if (e.code !== "SCAR" || !(e.safetyCarType === 1 || e.safetyCarType === 2)) continue;
+    if (e.eventType === 0 && open === null) open = e.t;
+    else if ((e.eventType === 2 || e.eventType === 3) && open !== null) { out.push([open, e.t]); open = null; }
+  }
+  if (open !== null) out.push([open, TEND]);
+  return out;
+})();
+function lightsOf(i, t) {               // { rear: 0 or 1, amber: 0 or 1 } for car i at moment t
+  const f = Math.round(frameAt(t)), speed = CH.speed ? CH.speed[i][f] : 0, gear = CH.gear ? CH.gear[i][f] : 1, throttle = CH.throttle ? CH.throttle[i][f] : 0;
+  const k = towerIndex(t), inPits = TW.pit ? TW.pit[i][k] > 0 : false, out = TW.status ? (TW.status[i][k] & 7) !== 0 : true;
+  const blink = (hz, duty = 0.5) => (((t * hz) % 1 + 1) % 1 < duty ? 1 : 0), phase = ((t % 1) + 1) % 1;
+  const racing = !D.session.race || t > 0;
+  const crawling = out && !inPits && racing && speed < LIGHTS.slow;
+  const amber = crawling ? blink(2.5) : D.session.race && t < 0 && speed < 1 && gear === 0 ? 1 : 0;
+  if (crawling) return { rear: blink(4), amber };
+  if (inPits) return { rear: blink(4), amber };
+  if (SC_SPANS.some(([a, b]) => t >= a && t < b)) return { rear: blink(2), amber };
+  if (D.session.weather >= 3) return { rear: blink(4), amber };
+  if (throttle >= LIGHTS.flat && speed > 100 && ST.ersOut) {
+    // the electric motor at this second: what it gave out and what the battery took in, from the lap's running totals (J / 200)
+    const s = statIndex(t), was = Math.max(0, s - 1);
+    const gave = statAt("ersOut", i, s) - statAt("ersOut", i, was), took = statAt("ers", i, s) - statAt("ers", i, was);
+    const kw = gave >= 0 ? gave * 200 / D.statDt / 1000 : null;          // (a new lap starts the total again: nothing to say for that second)
+    if (took > 0 && kw !== null && kw < LIGHTS.some) return { rear: blink(8), amber };            // charging while flat out
+    if (kw !== null && kw < LIGHTS.some) return { rear: phase < 0.1 || (phase > 0.22 && phase < 0.32) ? 1 : 0, amber };      // nothing from the motor: two flashes
+    if (kw !== null && kw < LIGHTS.kw * 0.85) return { rear: phase < 0.12 ? 1 : 0, amber };    // less than all of it: one
+  }
+  return { rear: 0, amber };
+}
 window.__stage = { D, CH, CARS, N, frameAt, active, code, get focus() { return focus; }, setFocus(i) { if (storyLocked()) return false; focus = i; towerKey = ""; return true; },
+                   lights: lightsOf,
+                   slideOf,                    // (how much a car's tyres are sliding, locking or spinning: its smoke)
+                   liveEnd: LIVE_END,          // (past it the record has stopped: the cars stand still)
                    get seg() { return activeSeg; },
                    get story() { return storyState; },      // what the Commentary camera is on: { shot, partner, tight, key } (storyStep)
                    ridesAt: WEB ? "rides/" : location.protocol === "file:" ? null : "/player/rides/",      // where the sculpted car skins are kept (rides\things.py): beside the player
@@ -2685,6 +2941,8 @@ if (D.track3d && D.track3d.version >= 3 && CH.y) {
   document.addEventListener("stage3d-camera", markCamera);
   document.addEventListener("stage3d-ready", () => {
     $("viewSeg").hidden = false;
+    $("clipBox").hidden = $("export").hidden || !/^http/.test(location.protocol);      // (clips are for exporting, which Pit Wall does: not on a website's copy)
+    clipsShow();
     if (placeCam && placeCam !== "iso" && placeCam !== Stage3D.camera) Stage3D.setCamera(placeCam);      // the camera you had (see "where you were")
     markCamera();
     let saved = null;
@@ -2705,7 +2963,8 @@ if (D.track3d && D.track3d.version >= 3 && CH.y) {
 function looksMenu() {
   const fill = (id, list, now) => { $(id).innerHTML = list.map(([v, label]) => `<option value="${v}">${esc(label)}</option>`).join(""); $(id).value = now; };
   const saved = k => { try { return localStorage.getItem("pitwall." + k); } catch (e) { return null; } };
-  Stage3D.setSky(ASK.get("sky") || saved("sky") || "night"); Stage3D.setCars(ASK.get("cars") || saved("cars") || "f1");
+  const tod = D.session.timeOfDay, byDay = tod != null && tod >= 390 && tod < 1080;      // (raced between half six in the morning and six at night: the daytime sky, unless asked or chosen otherwise)
+  Stage3D.setSky(ASK.get("sky") || saved("sky") || (byDay ? "day" : "night")); Stage3D.setCars(ASK.get("cars") || saved("cars") || "f1");
   fill("skyPick", Stage3D.skies, Stage3D.skyName); fill("carsPick", Stage3D.garage, Stage3D.carsName);
   const keep = (k, v, plain) => {
     try { localStorage.setItem("pitwall." + k, v); } catch (e) { /* storage off */ }
@@ -2749,7 +3008,7 @@ const ENGINE = { level: 0.45,         // how loud, with the slider in the middle
                  // the hosts alone against the engines alone: see filmSound
                  film: { clear: 0.7, under: 0.22, pause: 1.2 } };
 const enginesAt = /^http/.test(location.protocol) ? (WEB ? "sounds/local/" : "/player/sounds/local/") : null;
-let engineBank = null, engineBus = null, engineWas = null, engineCost = 0;
+let engineBank = null, engineBus = null, engineWas = null, engineCost = 0, engineNow = null;      // (engineNow: who engineStep heard this frame, for the screech)
 const engineBanks = new Map(), engineVoices = new Map(), engineHeard = engineHearing();
 function engineLoad(name) {             // an engine's two rows of sounds, fetched once: its index, and one WAV file that is cut up here
   if (!engineBanks.has(name)) engineBanks.set(name, (async () => {
@@ -2806,7 +3065,7 @@ function engineHearing() {              // what is carried from one frame to the
 // page plays what this says (engineStep); a film's sound is mixed from it, a frame at a time (engineFilm).
 function engineHear(moved, S, bank) {
   const ear = engineEar(), was = S.was, vel = S.vel;
-  if (!ear) { S.was = null; S.on.clear(); return null; }
+  if (!ear || T > LIVE_END) { S.was = null; S.on.clear(); return null; }      // (past the end of the record its revs are its last, held: not an engine)
   // the listener's own speed, for the bending. A camera that cuts to somewhere else has no speed for a frame: the
   // bend each voice had is kept through the cut, and the speed is taken afresh from the two frames after it
   const cut = !was || Math.hypot(ear.x - was.x, ear.y - was.y, ear.z - was.z) > 12 + 130 * moved;
@@ -2867,9 +3126,10 @@ function engineStep(dtSec) {            // every frame
   const bank = engineBank, moved = engineWas !== null ? T - engineWas : 0, began = performance.now();
   engineSeen = began;
   // (the clock has to be moving at the race's own speed: that is not so when paused, held on a still, scrubbed, or at 2x)
-  const going = bank && playing && speed === 1 && !exporting && dtSec > 0 && moved > dtSec * 0.4 && moved < dtSec * 2.5 + 0.02;
+  const going = bank && playing && speed === 1 && !exporting && dtSec > 0 && moved > dtSec * 0.4 && moved < dtSec * 2.5 + 0.02 && T <= LIVE_END;
   const ctx = going ? audioContext() : null;
   engineWas = T;
+  engineNow = null;
   if (!ctx || ctx.state !== "running") {                         // (the browser lets a page make sound once it has been clicked on)
     if (engineVoices.size) engineHush();
     engineHeard.was = null; engineHeard.on.clear();
@@ -2878,7 +3138,7 @@ function engineStep(dtSec) {            // every frame
   if (!engineBus || engineBus.context !== ctx) engineBus = engineChain(ctx);
   const now = ctx.currentTime, slider = Math.pow(+$("engineVol").value / 60, 1.5);
   const talking = voiceOn && (liveOn.size > 0 || activeSources.length > 0 || !!(currentClip && !currentClip.paused) || !!(window.speechSynthesis && speechSynthesis.speaking));
-  const heard = engineHear(moved, engineHeard, bank);
+  const heard = engineNow = engineHear(moved, engineHeard, bank);
   if (!heard) return;
   const cut = heard.cut;
   engineBus.in.gain.setTargetAtTime(heard.mic, now, cut ? 0.02 : 0.05);
@@ -2916,6 +3176,208 @@ function engineStep(dtSec) {            // every frame
     }
   }
   engineCost += (performance.now() - began - engineCost) * 0.05;
+}
+/* THE KERBS UNDER THE ONBOARD CAMERA (Eric, 14 Oct 2026: "add in some rumble sound when they go onto the curbs and
+   off track but keep that to the tv pod camera only"; and of the first go, "the rumble is way too high pitch and too
+   loud", with an onboard whose kerbs he liked: Hamilton's pole lap at the 2020 Tuscan Grand Prix). From the game's
+   own word on what each wheel is on (the kerb channel, replay_build.py), heard only while the picture is the TV
+   pod's, through the engines' limiter and level: so it is ducked under the hosts as the engines are, and as loud as
+   the engines' slider says. What that onboard's kerbs are, measured (its sound through an analyser, 2339 looks in a
+   lap): blows of a tenth to half a second, 10 to 15 dB up in the 40 to 160 Hz bands with their peak at 55 to
+   100 Hz, next to nothing above 320 Hz, and the peak going with the speed as ridges 0.72 m apart would. So a kerb
+   here is a low thud at that rate: a soft triangle at it under a 160 Hz low pass, and a thump of low noise on every
+   ridge. Off the road (grass, gravel, sand; that lap went nowhere near any) a deep rumble under 90 Hz that bumps.
+   Both are well under the engine: they are heard by being low, as on the onboard, not by being loud. Each the
+   louder for more wheels on it and more speed. A film has it too, made sample by sample from what each frame
+   filmed from the pod had (rumbleFilm). */
+const RUMBLE = { ridge: 0.72, kerb: 0.2, rough: 0.15, least: 20, attack: 0.02, release: 0.08, tone: 160, body: 140, roar: 90, floor: 28, bodyLift: 10, roarLift: 14, bump: 7 };
+      // (metres between a kerb's ridges; each one's loudest; slowest heard, km/h; how fast they come and go, s; the low passes, Hz; the rough's high pass, Hz: under it is felt, not heard, and only eats the room; what the noise is raised by after its filters; the rough's bumps a second)
+function rumbleOf(i, t) {               // { kerb, rough, hz } for car i at moment t, or null: how much of each there is to hear
+  if (!CH.kerb || t > LIVE_END || i == null || !CH.kerb[i]) return null;
+  const f = Math.round(frameAt(t)), bits = CH.kerb[i][f], spd = CH.speed[i][f];
+  if (!bits || spd < RUMBLE.least) return null;
+  const count = b => (b & 1) + ((b >> 1) & 1) + ((b >> 2) & 1) + ((b >> 3) & 1);
+  return { kerb: count(bits & 15) ? RUMBLE.kerb * Math.sqrt(count(bits & 15) / 4) * clamp((spd - RUMBLE.least) / 140, 0.15, 1) : 0,
+           rough: count(bits >> 4) ? RUMBLE.rough * Math.sqrt(count(bits >> 4) / 4) * clamp(spd / 120, 0.25, 1) : 0, hz: clamp(spd / 3.6 / RUMBLE.ridge, 15, 160) };
+}
+let rumbleNodes = null;
+function rumbleChain(ctx, out) {        // the page's: a triangle and low noise for the kerb, lower noise for the rough, into `out`
+  const noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), data = noise.getChannelData(0);
+  let seed = 977;
+  for (let k = 0; k < data.length; k++) { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; data[k] = seed / 2147483648 - 1; }
+  const loop = () => { const s = ctx.createBufferSource(); s.buffer = noise; s.loop = true; s.start(0, Math.random() * 2); return s; };
+  const gain = v => { const g = ctx.createGain(); g.gain.value = v; return g; }, low = hz => { const f = ctx.createBiquadFilter(); f.type = "lowpass"; f.frequency.value = hz; f.Q.value = 0.7; return f; };
+  const kerb = gain(0), rough = gain(0);
+  kerb.connect(out); rough.connect(out);
+  // the kerb: a triangle at the ridges' rate under a low pass; and low noise let through on each ridge (a gate 0 to 1 at that rate)
+  const ridge = ctx.createOscillator(), tone = low(RUMBLE.tone), toneGain = gain(0.7), body = low(RUMBLE.body), lift = gain(RUMBLE.bodyLift), gate = gain(0.5), half = gain(0.5), bodyGain = gain(0.6);
+  ridge.type = "triangle"; ridge.frequency.value = 60;
+  ridge.connect(tone); tone.connect(toneGain); toneGain.connect(kerb);
+  loop().connect(body); body.connect(lift); lift.connect(gate); gate.connect(bodyGain); bodyGain.connect(kerb);
+  ridge.connect(half); half.connect(gate.gain);
+  ridge.start();
+  // the rough: lower noise, its loudness bumping
+  const roar = low(RUMBLE.roar), floor = ctx.createBiquadFilter(), roarLift = gain(RUMBLE.roarLift), bumpGain = gain(1), wob = ctx.createOscillator(), depth = gain(0.4);
+  floor.type = "highpass"; floor.frequency.value = RUMBLE.floor; floor.Q.value = 0.7;
+  wob.frequency.value = RUMBLE.bump;
+  loop().connect(roar); roar.connect(floor); floor.connect(roarLift); roarLift.connect(bumpGain); bumpGain.connect(rough); wob.connect(depth); depth.connect(bumpGain.gain); wob.start();
+  return { ctx, out, kerb, rough, ridge, k: 0, r: 0 };
+}
+function rumbleStep() {                 // every frame, after the engines: the followed car's kerbs, while the TV pod is the picture
+  const ctx = actx && actx.state === "running" ? actx : null;
+  const on = !!(ctx && engineBus && engineBus.context === ctx && engineBank && playing && speed === 1 && !exporting && window.Stage3D && Stage3D.shot === "pod");
+  if (on && (!rumbleNodes || rumbleNodes.ctx !== ctx || rumbleNodes.out !== engineBus.limit)) rumbleNodes = rumbleChain(ctx, engineBus.limit);      // (after the microphone's gain: it is the followed car's own)
+  if (!rumbleNodes || rumbleNodes.ctx !== ctx) return;
+  const R = on ? rumbleOf(focus, T) : null, now = ctx.currentTime, k = R ? R.kerb : 0, r = R ? R.rough : 0;
+  if (R) rumbleNodes.ridge.frequency.setTargetAtTime(R.hz, now, 0.03);
+  if (k !== rumbleNodes.k) { rumbleNodes.kerb.gain.setTargetAtTime(k, now, k > rumbleNodes.k ? RUMBLE.attack : RUMBLE.release); rumbleNodes.k = k; }
+  if (r !== rumbleNodes.r) { rumbleNodes.rough.gain.setTargetAtTime(r, now, r > rumbleNodes.r ? RUMBLE.attack : RUMBLE.release); rumbleNodes.r = r; }
+}
+/* The same in a film, sample by sample into the engines' { left, right } for frames n0 to n1 (engineFilm): each frame's
+   record has the rumble it filmed (only from the pod), faded from one frame's to the next; the low passes are two
+   poles each, as the page's are. Its noise has dice of its own, carried in `state` with where the triangle and the
+   filters have got to, so a film made twice sounds the same. */
+function rumbleFilm(film, n0, n1, rate, left, right, state) {
+  const spf = Math.round(rate / film.fps), q = state.rumble || (state.rumble = { ph: 0, t1: 0, t2: 0, b1: 0, b2: 0, r1: 0, r2: 0, h1: 0, h2: 0, fl: 0, seed: 977 });
+  const pole = hz => 1 - Math.exp(-2 * Math.PI * hz / rate), ct = pole(RUMBLE.tone), cb = pole(RUMBLE.body), cr = pole(RUMBLE.roar), cf = pole(RUMBLE.floor);
+  let added = false;
+  for (let n = n0; n < n1; n++) {
+    const a = film.track[n] && film.track[n].rumble, b = film.track[n + 1] && film.track[n + 1].rumble, at = (n - n0) * spf;
+    if (!a && !b) continue;
+    added = true;
+    const k0 = a ? a.kerb : 0, k1 = b ? b.kerb : 0, r0 = a ? a.rough : 0, r1 = b ? b.rough : 0, h0 = (a || b).hz, h1 = (b || a).hz;
+    for (let s = 0; s < spf; s++) {
+      const u = s / spf;
+      q.ph += (h0 + (h1 - h0) * u) / rate; if (q.ph >= 1) q.ph -= 1;
+      q.fl += RUMBLE.bump / rate; if (q.fl >= 1) q.fl -= 1;
+      q.seed = (Math.imul(q.seed, 1664525) + 1013904223) >>> 0;
+      const tri = 4 * Math.abs(q.ph - 0.5) - 1, w = q.seed / 2147483648 - 1;
+      q.t1 += (tri - q.t1) * ct; q.t2 += (q.t1 - q.t2) * ct;      // the triangle, low-passed
+      q.b1 += (w - q.b1) * cb; q.b2 += (q.b1 - q.b2) * cb;        // the noise, low-passed: each ridge's thump
+      q.r1 += (w - q.r1) * cr; q.r2 += (q.r1 - q.r2) * cr;        // and lower: the rough,
+      q.h1 += (q.r2 - q.h1) * cf; q.h2 += (q.r2 - q.h1 - q.h2) * cf;      // with what is under RUMBLE.floor taken out (twice)
+      const v = (k0 + (k1 - k0) * u) * (0.7 * q.t2 + 0.6 * RUMBLE.bodyLift * q.b2 * (0.5 + 0.5 * tri))
+              + (r0 + (r1 - r0) * u) * RUMBLE.roarLift * (q.r2 - q.h1 - q.h2) * (1 + 0.4 * Math.sin(2 * Math.PI * q.fl));
+      left[at + s] += v; right[at + s] += v;
+    }
+  }
+  return added;
+}
+/* TYRES SLIDING, LOCKING, SPINNING (Eric, 15 Oct 2026: "lockups and sliding should produce smoke and screeching should
+   be a subtle addition too if the data shows the screeching"). What the data shows: every car's slide, as the angle
+   between where it points and where it is going (the slip channel, replay_build.py: plus is the back stepping out,
+   minus the little a car points less far into a turn than it goes, which is no slide); and the player's own wheels,
+   a front one locking under the brakes or a rear one spinning under power (grip: the game tells of nobody else's).
+   At Losail 99.9 per cent of all driving was under 6 degrees; a slide here starts at 5. slideOf says how much of
+   each there is, 0 to 1; the 3D view throws smoke off the tyres by it (replay3d.js), and the engines' sound has the
+   screech: a squeal from the loudest-sliding car of those heard, as near and from the side its engine is. */
+const SLIDE = { from: 5, full: 16, round: 25, least: 35, lock: [0.15, 0.5], spin: [0.22, 0.7], foot: 20 };
+      // (degrees a slide begins and is whole at; degrees the other way that are a car going round; km/h under which a slide or a lock is nothing; a front wheel's slip ratio, begun and whole; a rear's; the pedal, per cent, that a lock or a spin needs on)
+function slideOf(i, t) {                // { slide, lock, spin, speed } for car i at moment t, each 0 to 1, or null when there is none
+  if (!CH.slip || i == null || !CH.slip[i] || t > LIVE_END) return null;
+  const f = frameAt(t), k = clamp(Math.floor(f), 0, N - 2), a = clamp(f - k, 0, 1);
+  const speed = CH.speed[i][k] + (CH.speed[i][k + 1] - CH.speed[i][k]) * a;
+  const of = v => v > 0 ? clamp((v / 2 - SLIDE.from) / (SLIDE.full - SLIDE.from), 0, 1) : clamp((-v / 2 - SLIDE.round) / 15, 0, 1);
+  const slide = speed < SLIDE.least ? 0 : of(CH.slip[i][k]) * (1 - a) + of(CH.slip[i][k + 1]) * a;
+  let lock = 0, spin = 0;
+  if (GRIP && GRIP.car === i) {
+    const ramp = (v, [lo, hi]) => clamp((v / 100 - lo) / (hi - lo), 0, 1);
+    if (speed >= SLIDE.least && CH.brake[i][k] > SLIDE.foot) lock = ramp(GRIP.lock[k] * (1 - a) + GRIP.lock[k + 1] * a, SLIDE.lock);
+    if (CH.throttle[i][k] > SLIDE.foot) spin = ramp(GRIP.spin[k] * (1 - a) + GRIP.spin[k + 1] * a, SLIDE.spin);
+  }
+  return slide || lock || spin ? { slide, lock, spin, speed } : null;
+}
+/* The screech is a squeal at a pitch that wavers (a triangle, its pitch shaken by two slow sines), roughened (its
+   loudness shaken by low noise), over a band of noise at that pitch: higher for a lock than a slide. It goes in after
+   the microphone's gain, which it carries itself, so it is ducked under the hosts and as loud as the engines'
+   slider says, as they are. A film has it made sample by sample from each frame's (screechFilm), the same. */
+const SCREECH = { loud: 0.09, pitch: { slide: 820, lock: 1260, spin: 1010 }, vib: [5.3, 0.024, 13.7, 0.011], grain: 38, shake: 0.55, rough: 18, q: 6, body: 2.2, attack: 0.04, release: 0.12 };
+      // (its loudest, of the engines' level; its pitch, Hz, for each; the wavering: two sines' rates, Hz, and depths; the roughness's low pass, Hz, the loudness it shakes round and how hard; the noise band's Q and how much of it)
+function screechOf(heard) {             // { amt, hz, side } for the car of engineHear's answer most heard sliding, or null
+  if (!heard) return null;
+  let best = null;
+  for (const v of heard.voices) {
+    const g = slideOf(v.i, T);
+    if (!g || !v.level) continue;
+    const most = Math.max(g.slide, g.lock, g.spin), amt = SCREECH.loud * Math.pow(most, 1.4) * clamp(g.speed / 120, 0.5, 1) * v.level * heard.mic;
+    if (amt > (best ? best.amt : 1e-4)) {
+      const w = g.slide + g.lock + g.spin, P = SCREECH.pitch;
+      best = { amt, hz: (g.slide * P.slide + g.lock * P.lock + g.spin * P.spin) / w * v.bend, side: v.side };
+    }
+  }
+  return best;
+}
+let screechNodes = null;
+function screechChain(ctx, out) {       // the page's: the squeal into `out`, its loudness at nothing until told
+  const noise = ctx.createBuffer(1, ctx.sampleRate * 2, ctx.sampleRate), data = noise.getChannelData(0);
+  let seed = 4241;
+  for (let k = 0; k < data.length; k++) { seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0; data[k] = seed / 2147483648 - 1; }
+  const loop = () => { const s = ctx.createBufferSource(); s.buffer = noise; s.loop = true; s.start(0, Math.random() * 2); return s; };
+  const gain = v => { const g = ctx.createGain(); g.gain.value = v; return g; };
+  const level = gain(0), pan = ctx.createStereoPanner(), P = SCREECH.pitch.slide;
+  level.connect(pan); pan.connect(out);
+  // the tone, wavering, roughened
+  const tone = ctx.createOscillator(), v1 = ctx.createOscillator(), v2 = ctx.createOscillator(), d1 = gain(P * SCREECH.vib[1]), d2 = gain(P * SCREECH.vib[3]);
+  tone.type = "triangle"; tone.frequency.value = P; v1.frequency.value = SCREECH.vib[0]; v2.frequency.value = SCREECH.vib[2];
+  v1.connect(d1); d1.connect(tone.frequency); v2.connect(d2); d2.connect(tone.frequency);
+  const shake = gain(SCREECH.shake), grain = ctx.createBiquadFilter(), rough = gain(SCREECH.rough), toneGain = gain(0.55);
+  grain.type = "lowpass"; grain.frequency.value = SCREECH.grain; grain.Q.value = 0.7;
+  loop().connect(grain); grain.connect(rough); rough.connect(shake.gain);
+  tone.connect(shake); shake.connect(toneGain); toneGain.connect(level);
+  // the band of noise under it
+  const band = ctx.createBiquadFilter(), bandGain = gain(SCREECH.body);
+  band.type = "bandpass"; band.frequency.value = P; band.Q.value = SCREECH.q;
+  loop().connect(band); band.connect(bandGain); bandGain.connect(level);
+  tone.start(); v1.start(); v2.start();
+  const tune = (hz, now) => {
+    tone.frequency.setTargetAtTime(hz, now, 0.05); band.frequency.setTargetAtTime(hz, now, 0.05);
+    d1.gain.setTargetAtTime(hz * SCREECH.vib[1], now, 0.05); d2.gain.setTargetAtTime(hz * SCREECH.vib[3], now, 0.05);
+  };
+  return { ctx, out, level, pan, tune, a: 0 };
+}
+function screechStep() {                // every frame, after the engines: from who they heard (engineNow), silent when they are
+  const ctx = actx && actx.state === "running" ? actx : null;
+  const sq = ctx && engineBus && engineBus.context === ctx ? screechOf(engineNow) : null;
+  if (sq && (!screechNodes || screechNodes.ctx !== ctx || screechNodes.out !== engineBus.limit)) screechNodes = screechChain(ctx, engineBus.limit);
+  if (!screechNodes || screechNodes.ctx !== ctx) return;
+  const now = ctx.currentTime, a = sq ? sq.amt : 0;
+  if (sq) { screechNodes.tune(sq.hz, now); screechNodes.pan.pan.setTargetAtTime(sq.side, now, 0.06); }
+  if (a !== screechNodes.a) { screechNodes.level.gain.setTargetAtTime(a, now, a > screechNodes.a ? SCREECH.attack : SCREECH.release); screechNodes.a = a; }
+}
+/* The same in a film, sample by sample into the engines' { left, right } for frames n0 to n1 (engineFilm), faded from
+   one frame's screech to the next: its band pass and its roughness's low pass are the browser's own filters, worked
+   the browser's way (its low pass takes its Q in decibels), so the two come out as loud as each other. Its dice and
+   where everything has got to are kept in `state`, so a film made twice sounds the same. */
+function screechFilm(film, n0, n1, rate, left, right, state) {
+  const spf = Math.round(rate / film.fps), q = state.screech || (state.screech = { ph: 0, v1: 0, v2: 0, gx1: 0, gx2: 0, gy1: 0, gy2: 0, x1: 0, x2: 0, y1: 0, y2: 0, seed: 4241 });
+  const V = SCREECH.vib, TAU = 2 * Math.PI;
+  const gw = TAU * SCREECH.grain / rate, gal = Math.sin(gw) / (2 * Math.pow(10, 0.7 / 20)), gn = 1 + gal, gcs = Math.cos(gw);      // (the roughness's low pass: as the page's, Q 0.7)
+  const gb0 = (1 - gcs) / 2 / gn, gb1 = (1 - gcs) / gn, ga1 = -2 * gcs / gn, ga2 = (1 - gal) / gn;
+  let added = false;
+  for (let n = n0; n < n1; n++) {
+    const a = film.track[n] && film.track[n].screech, b = film.track[n + 1] && film.track[n + 1].screech, at = (n - n0) * spf;
+    if (!a && !b) { q.x1 = q.x2 = q.y1 = q.y2 = 0; continue; }
+    added = true;
+    const A0 = a ? a.amt : 0, A1 = b ? b.amt : 0, hz = ((a || b).hz + (b || a).hz) / 2, p0 = ((a || b).side + 1) * Math.PI / 4, p1 = ((b || a).side + 1) * Math.PI / 4;
+    const w0 = TAU * Math.min(hz, 0.45 * rate) / rate, al = Math.sin(w0) / (2 * SCREECH.q), norm = 1 + al;      // (the band pass for this frame)
+    const b0 = al / norm, a1 = -2 * Math.cos(w0) / norm, a2 = (1 - al) / norm;
+    const h0 = (a || b).hz, h1 = (b || a).hz;
+    for (let s = 0; s < spf; s++) {
+      const u = s / spf, amt = A0 + (A1 - A0) * u;
+      q.v1 += V[0] / rate; if (q.v1 >= 1) q.v1 -= 1;
+      q.v2 += V[2] / rate; if (q.v2 >= 1) q.v2 -= 1;
+      q.ph += (h0 + (h1 - h0) * u) * (1 + V[1] * Math.sin(TAU * q.v1) + V[3] * Math.sin(TAU * q.v2)) / rate; if (q.ph >= 1) q.ph -= 1;
+      q.seed = (Math.imul(q.seed, 1664525) + 1013904223) >>> 0;
+      const w = q.seed / 2147483648 - 1, tri = 4 * Math.abs(q.ph - 0.5) - 1;
+      const g = gb0 * w + gb1 * q.gx1 + gb0 * q.gx2 - ga1 * q.gy1 - ga2 * q.gy2;      // the roughness: low noise
+      q.gx2 = q.gx1; q.gx1 = w; q.gy2 = q.gy1; q.gy1 = g;
+      const y = b0 * w - b0 * q.x2 - a1 * q.y1 - a2 * q.y2;                             // the band of noise
+      q.x2 = q.x1; q.x1 = w; q.y2 = q.y1; q.y1 = y;
+      const v = amt * (0.55 * tri * (SCREECH.shake + SCREECH.rough * g) + SCREECH.body * y), p = p0 + (p1 - p0) * u;
+      left[at + s] += v * Math.cos(p); right[at + s] += v * Math.sin(p);
+    }
+  }
+  return added;
 }
 /* The engines of a film. As each frame is filmed, engineHear's answer for it is kept (exportVideo); this turns the
    frames n0 to n1 of that record into sound, sample by sample, as the page would have played it: each car's loops
@@ -2972,7 +3434,9 @@ function engineFilm(film, n0, n1, rate, state = {}) {
     if (n % 60 === 0) for (const id of [...places.keys()]) if (!cars.has(parseInt(id, 10))) places.delete(id);      // (a car no longer heard: its places are forgotten)
   }
   state.open = open;
-  return any ? { left, right } : null;
+  const loud = rumbleFilm(film, n0, n1, rate, left, right, state);      // (the kerbs under the pod, where it filmed them)
+  const squeal = screechFilm(film, n0, n1, rate, left, right, state);   // (and the tyres, where the data has them screeching)
+  return any || loud || squeal ? { left, right } : null;
 }
 async function engineMenu() {           // the menu: Off, and whatever engines there are beside the player
   if (!enginesAt) return;
@@ -3226,7 +3690,7 @@ async function showPlan(segs, tail) {         // the whole show on one clock: ea
     parts.push({ seg, plan, bufs, card, kind, at, talk, len: card.secs + LEAD + talk });
     at += card.secs + LEAD + talk;
   }
-  return { parts, total: at + tail, silent };
+  return recapPlan({ parts, total: at + tail, silent });
 }
 /* The whole reel as the broadcast has it (Eric, 11 Oct 2026, of the reel showing the start twice, once for his jump
    start and once for the crash at turn one: "like the real races"). The hosts' lines are where watching the race
@@ -3240,10 +3704,14 @@ function bcastRuns() {                  // the reel's lines where the broadcast 
   liveBuild();
   const runs = [];
   for (const q of liveList) {
-    if (q.fill) continue;               // (what the hosts have for a quiet moment is the broadcast's, not the reel's)
-    const from = q.win ? Math.min(q.start, q.win.from) : q.start, to = Math.max(q.end, q.win ? q.win.to : -1e9, q.late ? -1e9 : q.seg.to);
+    /* What the hosts have for a quiet moment is the broadcast's, not the reel's, unless the script marks it "reel":
+       true (Eric, 3 Nov 2026, of the Austin highlights: "i was disappointed you didn't take any stats from practice
+       and qualifying. also using real world stats from the past week in F1 was cool"). Such a screen is a part of
+       the film of its own, wiped into and out of like any other. */
+    if (q.fill && !q.seg.reel) continue;
+    const from = q.win ? Math.min(q.start, q.win.from) : q.start, to = Math.max(q.end, q.win ? q.win.to : -1e9, q.late || q.fill ? -1e9 : q.seg.to);
     let run = runs[runs.length - 1];
-    if (!run || from - run.to > BCAST.apart) runs.push(run = { from: q.win ? from : q.late ? from - 0.4 : Math.min(from - 0.4, q.seg.from), to, items: [], opens: q.win && q.win.from <= from ? q.win : null });
+    if (!run || from - run.to > BCAST.apart) runs.push(run = { from: q.win ? from : q.late ? from - 0.4 : Math.min(from - 0.4, q.seg.from), to, items: [], opens: q.win && q.win.from <= from && !q.fill ? q.win : null });
     run.items.push(q); run.to = Math.max(run.to, to);
   }
   return runs;
@@ -3271,6 +3739,7 @@ async function showBroadcast(tail) {
     for (const q of run.items) part.plan.push({ L: q.L, seg: q.seg, clip: q.clip, start: span.off + q.start - span.a, end: span.off + q.end - span.a });
     part.ends = null;
     for (const w of new Set(run.items.map(q => q.win).filter(Boolean))) {
+      if (w.kind === "screen" && !w.card) continue;      // (a screen comes up over the race without a wipe)
       if (w !== run.opens || span.a <= w.from) part.sweeps.push(span.off + w.from - span.a);
       part.sweeps.push(span.off + w.off - half - span.a);
       if (!part.ends || w.to > part.ends.to) part.ends = w;
@@ -3291,7 +3760,7 @@ async function showBroadcast(tail) {
     part.talk = last.off + last.b - last.a; part.len = part.card.secs + LEAD + part.talk; part.at = at; at += part.len;
     for (const item of part.plan) item.buf = await bufferFor(item.clip).catch(() => null);
   }
-  return { parts, total: at + tail, silent: parts.reduce((n, part) => n + part.plan.filter(item => !item.buf).length, 0), live: true };
+  return recapPlan({ parts, total: at + tail, silent: parts.reduce((n, part) => n + part.plan.filter(item => !item.buf).length, 0), live: true });
 }
 /* The whole race as the broadcast has it (Eric, 11 Oct 2026: "can you add whole full length race to the export
    options"): one part, from where the hosts begin (the formation lap) to the last thing they say after the flag,
@@ -3312,7 +3781,7 @@ async function showRace(tail) {
   }
   part.len = part.card.secs + LEAD + part.talk;
   for (const item of part.plan) item.buf = await bufferFor(item.clip).catch(() => null);
-  return { parts: [part], total: part.len + tail, silent: part.plan.filter(item => !item.buf).length, live: true };
+  return recapPlan({ parts: [part], total: part.len + tail, silent: part.plan.filter(item => !item.buf).length, live: true });
 }
 /* A film's sound (Eric, 11 Oct 2026, of the engines: "can we get those sounds in too, make sure its mixed so its not
    overpowering the commentary"). In stereo: the hosts through the limiter live playback has; the wipes' own sound;
@@ -3419,8 +3888,8 @@ function showLive(show, part, tau) {          // the same, of a part of the broa
   let span = part.spans[part.spans.length - 1], line = null, seg = part.seg;
   for (const sp of part.spans) if (at < sp.off + sp.b - sp.a) { span = sp; break; }
   const t = clamp(span.a + clamp(at - span.off, 0, span.b - span.a), T0, TEND);
-  let again = bcastAt(t);
-  if (again && again.screen && !part.whole) again = null;      // (what the hosts have for the quiet is in the whole race only)
+  let again = part.clip ? null : bcastAt(t);      // (a clip is the race from its own camera: nothing of the broadcast's shown again)
+  if (again && again.screen && !part.whole && !again.win.seg.reel) again = null;      // (what the hosts have for the quiet is in the whole race only, but for what the reel has too)
   if (!again && span.join && t >= span.b - half) again = { win: span.join, cut: null, n: -1, p: null, slow: false, wipe: (t - span.b + half) / BCAST.wipe };
   // the wipe from this part of the film to the next, over the end of this one; and off the beginning of that one
   if (part.out && local >= part.len - half) again = { win: null, cut: null, n: -1, p: null, slow: false, wipe: (local - part.len + half) / BCAST.wipe };
@@ -3433,8 +3902,13 @@ function showLive(show, part, tau) {          // the same, of a part of the broa
     if (since < item.end + 0.7) line = item.L;
   }
   const strip = since >= 0 && since <= part.talk && (!part.whole || since < said + 2.5) && !(again && again.screen && again.up);
+  const recap = recapAt(show, tau);      // (past the end of the record: the race's biggest moments, the hosts' lines going on over them; a clip too, when it runs on that far)
+  if (recap) {
+    if (recap.p == null) again = { ...(again || { win: null, cut: null, n: -1, p: null, slow: false }), wipe: recap.wipe };
+    else return { part, seg: recap.seg, line, t, again: recap, kind: KIND[recap.seg.kind], card: null, lower: null, result: recap.board };
+  }
   return { part, seg, line, t, again, kind: KIND[seg.kind], card: local < part.card.secs ? part.card : null, lower: strip ? seg.lower : null,
-           result: seg.id === "outro" || tau >= lastPart.at + lastPart.len };
+           result: !part.clip && (seg.id === "outro" || tau >= lastPart.at + lastPart.len) };
 }
 function showState(show, tau) {               // what is on screen `tau` seconds into the show
   const lastPart = show.parts[show.parts.length - 1];
@@ -3443,6 +3917,10 @@ function showState(show, tau) {               // what is on screen `tau` seconds
   const local = tau - part.at, since = local - part.card.secs - LEAD;          // seconds since this highlight's sound began
   let line = null;
   if (since >= 0) for (const item of part.plan) if (!item.L.aside && since >= item.start - 0.03 && since < item.end + 0.7) line = item.L;
+  const recap = recapAt(show, tau);      // (past the end of the record: the race's biggest moments, the hosts' lines going on over them)
+  if (recap && recap.p != null) return { part, seg: recap.seg, line, t: clamp(seg.from + clamp(since, 0, part.talk), T0, TEND), again: recap, kind: KIND[recap.seg.kind], card: null, lower: null, result: recap.board };
+  if (recap) return { part, seg, line, t: clamp(seg.from + clamp(since, 0, part.talk), T0, TEND), again: { win: null, cut: null, n: -1, p: null, slow: false, wipe: recap.wipe },
+                      card: null, lower: since >= 0 && since <= part.talk ? seg.lower : null, result: seg.id === "outro" };
   return { part, seg, line, t: seg.hold ? seg.from : clamp(seg.from + clamp(since, 0, part.talk), T0, TEND),
            card: local < part.card.secs ? part.card : null, lower: since >= 0 && since <= part.talk ? seg.lower : null,
            result: seg.id === "outro" || tau >= lastPart.at + lastPart.len };
@@ -3546,6 +4024,7 @@ function drawFrame(g, W, H, st, want, over = false) {
     g.drawImage($("map3d"), 0, 0, W, H);
     g.filter = "none";
   }
+  if (st.again && st.again.flash > 0) { g.fillStyle = `rgba(255,255,255,${(0.85 * st.again.flash).toFixed(3)})`; g.fillRect(0, 0, W, H); }      // (the recap's flash on a cut)
   if (want.tower && soft < 0.98 && !(up && up.win.card)) { g.globalAlpha = 1 - soft; drawTower(g, u, st.t); g.globalAlpha = 1; }
   if (st.again && st.again.p != null) drawAgain(g, W, H, st.again, 44 * u);
   if (st.again && st.again.screen) drawScreen(g, W, H, st.again, st.t, 30 * u);
@@ -3560,6 +4039,90 @@ function drawFrame(g, W, H, st, want, over = false) {
   if (st.result) drawResult(g, u, W);
   if (st.card && wipe === null) drawCard(g, u, W, H, st.card);
 }
+function filmPicture(show, tau, fps, cut) {   // the race as a film has it `tau` seconds in, drawn: the clock is left at the moment in the picture (the caller puts it back to st.t); gives showState's answer
+  const st = showState(show, tau);
+  // (a video made with the Commentary camera chosen is filmed by it: of the broadcast, as it films the race being
+  // watched; and something shown again is filmed as of that moment of the race, with the tower still the race's)
+  activeSeg = st.part.live && Stage3D.camera === "story" ? null : st.seg; focus = st.seg.focus; T = st.t;
+  bcastShow = st.again || null;
+  if (bcastShow && bcastShow.p != null) T = clamp(bcastShow.p, T0, TEND);
+  if (bcastShow && bcastShow.recap && bcastShow.n !== cut.n) { cut.n = bcastShow.n; if (cut.n >= 0) Stage3D.cut(); }      // (the recap's cuts are hard, whatever the camera)
+  storyStep();
+  Stage3D.render(T, 1 / fps);
+  return st;
+}
+async function filmFrames(show, taus, W = 1280, H = 720, want = { tower: true, captions: true }) {      // (for a test: frames of a film at these moments, drawn as exportVideo draws them; nothing is filmed)
+  const was = exporting, sheet = new OffscreenCanvas(W, H), g = sheet.getContext("2d", { alpha: false }), cut = { n: -2 }, out = [];
+  exporting = exporting || { cancel: false };
+  Stage3D.fixed = [W, H];
+  try {
+    for (const tau of taus) {
+      const st = filmPicture(show, tau, 30, cut), p = T;
+      for (let k = 0; k < 3; k++) Stage3D.render(p, 1 / 30);      // (a few frames on it, as a film's camera would have had)
+      T = st.t;
+      drawFrame(g, W, H, st, want);
+      const blob = await sheet.convertToBlob({ type: "image/jpeg", quality: 0.85 }), a = st.again;
+      out.push({ st: { tau, t: st.t, p: a && a.p != null ? a.p : null, seg: st.seg.id, n: a ? a.n : null, wipe: a && a.wipe != null ? a.wipe : null, flash: a ? a.flash || 0 : 0,
+                       result: !!st.result, line: st.line ? st.line.text : null, shot: storyState ? storyState.shot : Stage3D.shot, focus },
+                 jpg: await new Promise(r => { const fr = new FileReader(); fr.onload = () => r(fr.result); fr.readAsDataURL(blob); }) });
+    }
+  } finally { exporting = was; Stage3D.fixed = null; }
+  return out;
+}
+// ---- clips: a stretch of the race marked on the timeline and kept, to be filmed from the camera you had (Eric, 15 Oct
+// 2026: "you mark two points a beginning and end and it takes whatever camera position you want as a clip that can be
+// selected as an export from the exporter feature"). Start and End by the clock (or [ and ]) mark it; Save clip keeps
+// it with the camera chosen then (and where an orbit had been turned to) and the car being followed. Kept in this
+// browser, a list for each session; Export video has them under Clip.
+const CLIP_CAMS = { pod: "onboard", chase: "chase", orbit: "orbit", tv: "TV", auto: "auto", drone: "drone", story: "commentary" };
+function clipKey() { return "pitwall.clips." + (ASK.get("session") || D.title || "replay"); }
+function clipsGet() { try { return JSON.parse(localStorage.getItem(clipKey()) || "[]"); } catch (e) { return []; } }
+function clipsPut(list) { try { localStorage.setItem(clipKey(), JSON.stringify(list)); } catch (e) { /* storage off */ } clipsShow(); }
+function clipTime(t) { return clock(t - (D.session.race ? 0 : T0)); }
+function clipsShow() {                    // the export box's list of them, and its Clip choice only when there is one
+  const list = clipsGet(), sel = $("exClip"), was = sel.value;
+  sel.innerHTML = list.map(c => `<option value="${esc(c.id)}">${esc(c.name)}</option>`).join("");
+  if (list.some(c => c.id === was)) sel.value = was;
+  $("exWhatClip").hidden = !list.length;
+  if (!list.length && $("exWhatClip").classList.contains("on")) for (const b of $("exWhat").children) b.classList.toggle("on", b.dataset.v === "reel");
+  $("exClipRow").hidden = exPick("exWhat") !== "clip";
+}
+function clipMarks() {                    // what is marked, said by the buttons, and whether it can be kept
+  const { a, b } = clipMark, ok = a != null && b != null && b - a >= 1;
+  $("clipIn").classList.toggle("on", a != null); $("clipOut").classList.toggle("on", b != null);
+  $("clipSave").disabled = !ok;
+  $("clipNote").textContent = a == null && b == null ? "" : ok ? `${clipTime(a)} – ${clipTime(b)} · ${Math.round(b - a)} s`
+    : a != null && b != null ? "a clip is a second or more" : a != null ? "now go to where it ends" : "now go to where it starts";
+}
+$("clipIn").onclick = () => { clipMark.a = T; if (clipMark.b != null && clipMark.b <= T) clipMark.b = null; clipMarks(); };
+$("clipOut").onclick = () => { clipMark.b = T; if (clipMark.a != null && clipMark.a >= T) clipMark.a = null; clipMarks(); };
+$("clipSave").onclick = () => {
+  const { a, b } = clipMark, cam = window.Stage3D ? Stage3D.camera : "auto", o = window.Stage3D ? Stage3D.orbit : null;
+  if (a == null || b == null || b - a < 1) return;
+  const list = clipsGet(), id = Date.now().toString(36);
+  list.push({ id, a, b, cam: cam === "iso" ? "chase" : cam, focus, orbit: o ? { az: o.az, pol: o.pol, r: o.r, up: o.up } : null,
+              name: `${name(focus)} · ${CLIP_CAMS[cam] || cam} · ${clipTime(a)}–${clipTime(b)}`, made: Date.now() });
+  clipsPut(list);
+  $("exClip").value = id;
+  clipMark = { a: null, b: null }; clipMarks();
+  $("clipNote").textContent = "Kept: Export video has it under Clip";
+};
+$("exClipDel").onclick = () => { const id = $("exClip").value; clipsPut(clipsGet().filter(c => c.id !== id)); };
+// A kept clip as a film: the race as it was over its stretch, the hosts' lines in it, from its camera, following its
+// car; no card, and none of the broadcast's replays or wipes (showLive: part.clip). Past the end of the record, though,
+// it has the recap as the reel and the whole race do (Eric, 26 Oct: "theres still quite a bit of exported footage
+// where the cars are stopped while the announcers wrap up ... the clip feature doesnt get the replay stuff at the end").
+async function showClip(clip) {
+  liveBuild();
+  const a = clamp(clip.a, T0, TEND), b = clamp(clip.b, T0, TEND);
+  const seg = { id: "clip", kind: "clip", focus: clip.focus, lower: null, from: a, to: b, lines: [] };
+  const part = { seg, kind: KIND[seg.kind], card: { big: clip.name, small: "", secs: 0 }, live: true, whole: true, clip: true,
+                 plan: [], sweeps: [], spans: [{ a, b, off: 0 }], at: 0, talk: b - a };
+  for (const q of liveList) if (q.end > a && q.start < b) part.plan.push({ L: q.L, seg, clip: q.clip, start: q.start - a, end: q.end - a });
+  part.len = part.card.secs + LEAD + part.talk;
+  for (const item of part.plan) item.buf = await bufferFor(item.clip).catch(() => null);
+  return recapPlan({ parts: [part], total: part.len, silent: part.plan.filter(item => !item.buf).length, live: true });
+}
 // ---- the export itself
 const exNote = text => { $("exNote").textContent = text; };
 const exPick = id => $(id).querySelector(".on").dataset.v;
@@ -3570,7 +4133,9 @@ async function exportVideo(pick) {         // pick: a highlight's id, to export 
   const H = +exPick("exSize"), W = Math.round(H * 16 / 18) * 2, fps = +exPick("exFps"), what = exPick("exWhat"), whole = what === "reel";
   const want = { tower: $("exTower").checked, captions: $("exCaptions").checked };
   const segs = what === "one" ? [REEL.find(q => q.id === pick) || chosenSeg || REEL[0]] : REEL;
-  if (what !== "race" && (!segs.length || !segs[0])) return exNote("There are no highlights to export.");
+  const clip = what === "clip" ? clipsGet().find(c => c.id === $("exClip").value) : null;      // (a kept clip: see "clips")
+  if (what === "clip" && !clip) return exNote("Mark a clip first: Start and End by the clock, then Save clip.");
+  if (what !== "race" && what !== "clip" && (!segs.length || !segs[0])) return exNote("There are no highlights to export.");
   const small = exPick("exQuality") === "web";         // (how good each is, and so how big, is Pit Wall's to say: Exporter.LOOK)
   const enhance = !$("exEnhanceRow").hidden && $("exEnhance").checked;      // (the picture through an outside program, and the graphics put on after: Exporter.enhancer)
   const steps = { start: "to begin the export", video: "with a piece of the picture", audio: "with the sound", finish: "to have the file put together", cancel: "to call the export off", reveal: "to show the file" };
@@ -3579,14 +4144,18 @@ async function exportVideo(pick) {         // pick: a highlight's id, to export 
     .then(r => { if (!r.ok) throw new Error(r.status === 404 ? "Pit Wall needs restarting before it can export (close its window, run run.bat again)." : `Pit Wall answered ${r.status}.`); return r.json(); });
   stopReel(); setPlaying(false);
   $("exGo").disabled = true; $("exShow").hidden = true; $("exClose").textContent = "Cancel"; $("exBar").style.width = "0";
-  const kept = { T, focus, look: Stage3D.quality };
+  const kept = { T, focus, look: Stage3D.quality, cam: Stage3D.camera, orbit: { ...Stage3D.orbit } };
   let id = null, hand = null;
   exporting = { cancel: false };
   try {
     exNote("Getting the voices ready…");
     door = await filmDoor();
     liveBuild();                        // (the whole reel is the broadcast, if the hosts have voices: one highlight is that highlight as it was written)
-    const show = what === "race" ? await showRace(4) : whole && liveList.length ? await showBroadcast(4) : await showPlan(segs, whole ? 4 : 0.8);
+    const show = clip ? await showClip(clip) : what === "race" ? await showRace(4) : whole && liveList.length ? await showBroadcast(4) : await showPlan(segs, whole ? 4 : 0.8);
+    if (clip) {                         // (filmed from the clip's own camera, turned as it was: the one being watched is put back after)
+      Stage3D.setCamera(clip.cam);
+      if (clip.orbit) Object.assign(Stage3D.orbit, clip.orbit);
+    }
     if (window.__filmParts) {           // (for a test: only these parts of it)
       let at = 0;
       show.parts = show.parts.filter((part, k) => window.__filmParts.includes(k));
@@ -3599,11 +4168,12 @@ async function exportVideo(pick) {         // pick: a highlight's id, to export 
       part.plan = part.plan.filter(item => item.start - cut < part.talk && item.end - cut > 0).map(item => ({ ...item, start: item.start - cut, end: item.end - cut }));
       part.sweeps = part.sweeps.map(w => w - cut).filter(w => w >= 0 && w < part.talk);
       show.total = part.len + 0.8;
+      recapPlan(show);                  // (where the recap falls in what is left)
     }
     const tidy = str => String(str).replace(/[^A-Za-z0-9]+/g, " ").trim();
     const token = Math.random().toString(36).slice(2) + Date.now().toString(36);      // (so a start that has to be asked twice is one export, not two)
     const begun = await post("start", JSON.stringify({ session: sid, fps, token, raw: { h: H, quality: small ? "web" : "best", seconds: show.total, enhance },
-                                                       name: `${tidy(D.title)}${what === "race" ? " whole race" : whole ? " highlights" : " " + tidy(segs[0].title)} ${H}p${fps}${small ? "" : " sharp"}${enhance ? " enhanced" : ""}` }));
+                                                       name: `${tidy(D.title)}${clip ? " clip " + tidy(clip.name) : what === "race" ? " whole race" : whole ? " highlights" : " " + tidy(segs[0].title)} ${H}p${fps}${small ? "" : " sharp"}${enhance ? " enhanced" : ""}` }));
     if (!begun.ok) throw new Error(begun.error);
     id = begun.id;
     if (!begun.raw || (enhance && !begun.enhance)) throw new Error("Pit Wall needs restarting before it can export from this page (close its window, run run.bat again): the one that is running is older than the page.");
@@ -3627,21 +4197,19 @@ async function exportVideo(pick) {         // pick: a highlight's id, to export 
     Stage3D.fixed = [W, H];
     Stage3D.quality = 2;                // (a film is made with everything on, whatever a busy moment made of the picture being watched: it is off the clock)
     const frames = Math.ceil(show.total * fps), began = performance.now();
+    const recapCut = { n: -2 };         // (the recap's cut last filmed)
     for (let n = 0; n < frames; n++) {
       if (exporting.cancel) throw new Error("Cancelled.");
       if (failed || hand.error) throw failed || hand.error;
-      const st = showState(show, n / fps), from = clock();
-      // (a video made with the Commentary camera chosen is filmed by it: of the broadcast, as it films the race being
-      // watched; and something shown again is filmed as of that moment of the race, with the tower still the race's)
-      activeSeg = st.part.live && Stage3D.camera === "story" ? null : st.seg; focus = st.seg.focus; T = st.t;
-      bcastShow = st.again || null;
-      if (bcastShow && bcastShow.p != null) T = clamp(bcastShow.p, T0, TEND);
-      storyStep();
-      Stage3D.render(T, 1 / fps);
+      const from = clock(), st = filmPicture(show, n / fps, fps, recapCut);
       if (film) {                       // (heard only while the race is moving: not under a title card, not on a held picture)
         const moved = film.was === null ? 0 : T - film.was;
         film.was = T;
-        if (moved > 0.4 / fps && moved < 2.5 / fps) film.track.push(engineHear(moved, film.hearing, film.bank));
+        if (moved > 0.4 / fps && moved < 2.5 / fps) {
+          const heard = engineHear(moved, film.hearing, film.bank), rum = Stage3D.shot === "pod" ? rumbleOf(focus, T) : null;      // (the kerbs, only from the pod)
+          if (heard) { heard.rumble = rum; heard.screech = screechOf(heard); }
+          film.track.push(heard || (rum ? { cut: false, mic: 1, voices: [], rumble: rum } : null));
+        }
         else { film.hearing.was = null; film.hearing.on.clear(); film.track.push(null); }
       }
       T = st.t;
@@ -3692,6 +4260,7 @@ async function exportVideo(pick) {         // pick: a highlight's id, to export 
   } finally {
     if (hand) hand.close();
     Stage3D.fixed = null; Stage3D.quality = kept.look; exporting = null; activeSeg = null; bcastShow = null;
+    if (clip) { Stage3D.setCamera(kept.cam); Object.assign(Stage3D.orbit, kept.orbit); }      // (the camera being watched, as it was before a clip was filmed)
     T = kept.T; focus = kept.focus; towerKey = "";
     $("exGo").disabled = false; $("exClose").textContent = "Close"; markList();
   }
@@ -3706,11 +4275,15 @@ $("export").onclick = () => {
     if (e.name) $("exEnhanceText").textContent = `Put the picture through ${e.name}, and the graphics on afterwards (a good deal slower)`;
   }).catch(() => { $("exEnhanceRow").hidden = true; });
   if (engineBank) $("exEnginesText").textContent = `Engine sounds (${$("enginePick").selectedOptions[0].textContent}), kept under the hosts`;
-  if (!box.hidden && !exporting) exNote(`The reel is ${REEL.length} highlights. "One highlight" is the one you played last${chosenSeg ? `: ${chosenSeg.title}` : " (or the first)"}. "Whole race" is all ${Math.round((TEND - T0) / 60)} minutes of it as a broadcast. The file goes in this session's folder.`);
+  clipsShow();
+  const kept = clipsGet().length;
+  if (!box.hidden && !exporting) exNote(`The reel is ${REEL.length} highlights. "One highlight" is the one you played last${chosenSeg ? `: ${chosenSeg.title}` : " (or the first)"}. "Whole race" is all ${Math.round((TEND - T0) / 60)} minutes of it as a broadcast.`
+    + (kept ? ` "Clip" is a stretch you marked and kept, from the camera you had (${kept} kept).` : " To make a clip, mark it with Start and End by the clock and Save it.") + " The file goes in this session's folder.");
 };
 $("exportBox").addEventListener("click", e => {
   const b = e.target.closest(".seg button");
   if (b && !exporting) for (const other of b.parentElement.children) other.classList.toggle("on", other === b);
+  if (b && b.parentElement.id === "exWhat") $("exClipRow").hidden = exPick("exWhat") !== "clip";      // (which clip, when it is a clip)
 });
 $("exGo").onclick = () => { exportVideo(); };
 $("exClose").onclick = () => { if (exporting) exporting.cancel = true; else $("exportBox").hidden = true; };
@@ -3718,7 +4291,11 @@ $("exClose").onclick = () => { if (exporting) exporting.cancel = true; else $("e
 // test hook: lets an automated check step the loop when the tab is hidden (requestAnimationFrame pauses)
 window.__replay = { get T() { return T; }, get cam() { return cam; }, get focus() { return focus; }, get view3d() { return view3d; }, seek, segment, REEL, FEED,
                     data: { CH, TW, ST, GAP },
-                    tick: now => tick(now, true), setView, exportVideo, showPlan, showBroadcast, showRace, showState, showTab, stepEvent,
+                    tick: now => tick(now, true), setView, exportVideo, showPlan, showBroadcast, showRace, showClip, clipsGet, showState, showTab, stepEvent,
+                    filmFrames, recapLive, get LIVE_END() { return LIVE_END; }, get REEL_ALL() { return REEL; },      // (for a test: a film's frames, the recap, where the record stops)
+                    rumbleOf, rumbleFilm, get rumbleNodes() { return rumbleNodes; },                                  // (and the kerbs under the pod)
+                    slideOf, screechOf, screechChain, screechFilm, get screechNodes() { return screechNodes; },       // (and the tyres: smoke and screech)
+                    engines: { load: engineLoad, hear: engineHear, hearing: engineHearing, film: engineFilm, at: enginesAt },
                     follow: i => { focus = i; towerKey = ""; }, play: on => setPlaying(on),
                     live: () => { liveBuild(); return { list: liveList, sounding: [...liveOn.keys()], shown: liveShown }; },      // the hosts' lines on the race's clock (for looking at)
                     bcast: () => { liveBuild(); return { BCAST, FILL, wins: liveWins, show: bcastShow, on: bcastOn(), at: bcastAt, drawWipe, drawAgain, drawScreen, whoosh: bcastWhoosh }; },      // and what the broadcast shows again, and when
@@ -3820,7 +4397,7 @@ async function boot() {
     const voice = race.voiceBytes ? download(`races/${encodeURIComponent(race.id)}/voice.bin`).then(inflate).then(b => JSON.parse(new TextDecoder().decode(b))).catch(() => null) : null;
     start(D, { voice });
     page("veil").hidden = true;
-    if (D.track3d) import("./replay3d.js?v=6f034607").catch(e => console.warn("The 3D view could not be loaded, so the map is all there is:", e));
+    if (D.track3d) import("./replay3d.js?v=7deca0fb").catch(e => console.warn("The 3D view could not be loaded, so the map is all there is:", e));
   } catch (e) {
     veilSay("That didn't open", e.message || String(e), null);
     console.error(e);

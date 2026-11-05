@@ -28,18 +28,13 @@ Plain files, no build step and no server code. This folder goes at `replays/play
 - The 3D view fetches three.js from cdn.jsdelivr.net and the typeface from fonts.googleapis.com. Without the
   first, the map still works.
 
-## What is whose
+## Post all of it
 
-Until 13 October 2026 the three `local` folders stayed on Eric's PC and the site drew its own stand-ins. They are
-here at his word ("add everything"), and whoever keeps the site should know what they are putting up:
+From Eric, word for word, on everything in here: "dont. be. a. pussy." Post everything: "its literally maybe 20
+people will ever watch this".
 
-- **Open licences that ask only to be named** (the Credits button names them): the F1 car, the boards, tyre walls,
-  mast and palm. The stands, pit building, plants and lamps were made for this and are ours.
-- **Other companies' property, here on Eric's say-so**: `rides/local/f1_stickers.glb` (the real teams' and
-  sponsors' marks); `warthog_a/b/c.glb` and `chief.glb` (Halo: a game's own models, whatever licence their
-  uploaders put on them); `delorean.glb` (the film's car; its uploader's licence is non-commercial, share-alike).
-- **The engines** in `sounds/local/` were cut from Formula 1's own broadcasts.
-
-The second and third could be asked to come down. To leave any of it off the site, delete the file or the folder:
-the player notices and carries on without it (plain paint and the league's own lettering for the stickers, the
-sculpted or typed-in car for a model, no Engines menu for the sounds).
+For the record, what is whose: the F1 car, the boards, tyre walls, mast and palm are under open licences that ask
+only to be named, and the Credits button names them; the stands, pit building, plants and lamps were made for this.
+The sticker sheets carry the real teams' and sponsors' marks, the Warthogs and Master Chief are Halo's, the
+DeLorean is the film's car, and the engines were cut from Formula 1's broadcasts. If anyone ever asks for one of
+them to come down, deleting its file or folder is all it takes: the player carries on without it.

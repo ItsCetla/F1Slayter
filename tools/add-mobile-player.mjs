@@ -46,6 +46,7 @@ await edit("replay3d.js", [
   { done: "return Math.max(1, Math.min(dpr, quality > 0 ? 3 : 2, Math.sqrt(2.6e6 / Math.max(1, w * h))));", find: "return Math.max(1, Math.min(dpr, quality > 0 ? 2 : 1.5, Math.sqrt(1.4e6 / Math.max(1, w * h))));", put: "return Math.max(1, Math.min(dpr, quality > 0 ? 3 : 2, Math.sqrt(2.6e6 / Math.max(1, w * h))));" },
   { done: "// A desktop as the player has it. A phone draws at its screen's own sharpness (up to 3; 2 once it is struggling and", find: "// A desktop as the player has it. A phone keeps its sharpness whatever effects are off: up to 2 (1.5 when struggling),", put: "// A desktop as the player has it. A phone draws at its screen's own sharpness (up to 3; 2 once it is struggling and" },
   { done: "// its effects are down), whatever effects are off, and never past about 2.6 million pixels for the whole picture.", find: "// and never past a budget of about 1.4 million pixels, so a big picture on its side does not swamp the phone.", put: "// its effects are down), whatever effects are off, and never past about 2.6 million pixels for the whole picture." },
-  { done: "sun.castShadow = quality > 0; resize(); }", find: "sun.castShadow = quality > 0; renderer.setPixelRatio(quality > 1 ? Math.min(window.devicePixelRatio || 1, 2) : 1); }", put: "sun.castShadow = quality > 0; resize(); }" },
+  // (since Pit Wall's 5 Nov 2026 player the fill light's shadow sits between the two)
+  { done: "fillLight.castShadow = quality > 1 && !TOY.on; resize(); }", find: "fillLight.castShadow = quality > 1 && !TOY.on; renderer.setPixelRatio(quality > 1 ? Math.min(window.devicePixelRatio || 1, 2) : 1); }", put: "fillLight.castShadow = quality > 1 && !TOY.on; resize(); }" },
 ]);
 console.log(notes.join("\n"));

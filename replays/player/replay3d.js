@@ -16,11 +16,14 @@ import { mergeGeometries } from "three/addons/utils/BufferGeometryUtils.js";
 import { RoundedBoxGeometry } from "three/addons/geometries/RoundedBoxGeometry.js";
 import { GLTFLoader } from "three/addons/loaders/GLTFLoader.js";
 import { DRACOLoader } from "three/addons/loaders/DRACOLoader.js";
+import { Sky } from "three/addons/objects/Sky.js";
 
 const S = window.__stage;
 const K = S.D.track3d;
 const n = K.centre.length, BIN = K.bin;
 const LEFT = K.left, RIGHT = K.right;
+// (where the field never used all the road, the real edge off the aerial: COTA's Turn 11 is 25 m wide going in, and the survey saw 13)
+for (const [k, side, v] of K.edgetrace || []) (side > 0 ? RIGHT : LEFT)[k] = v;
 const RIDE = 0.33;                    // the game's car position sits this far above the road
 const TAU = Math.PI * 2;
 const canvas = document.getElementById("map3d");
@@ -30,6 +33,12 @@ let quality = 2;                      // 2 everything on, 1 no bloom and lighter
 let skyRoot = null, hemi = null, fillLight = null, farGround = null;      // what the model on a table (replay3d_toy.js) lights its own way
 const nightOnly = [];                 // things that belong to the night: the lamps' glows
 const toySkin = [];                   // [a material, how it is in the model's daylight]: what was painted to fade into the dark
+let circuitRoot = null;               // everything the place is made of (buildCircuit), for the floodlights' light on it (FLOOD)
+const envAhead = new THREE.Vector3();  // (the followed car's heading, for turning what the paint reflects with it)
+const FLOOD = {                       // the light the floodlights put on the ground: worked out once (floodBake), read by every lit material of the place (floodPatch)
+  lamps: [], tick: 0, done: new WeakSet(),
+  uniforms: { floodMap: { value: null }, floodBox: { value: new THREE.Vector4(0, 0, 1, 1) }, floodOn: { value: 0 } },
+};
 
 // ------------------------------------------------------------------ small helpers
 const lerp = (a, b, t) => a + (b - a) * t;
@@ -130,9 +139,16 @@ const bend = (() => { const out = new Float32Array(n); for (let k = 0; k < n; k+
 const lane = K.pitlane ? (() => {
   const L = K.pitlane, count = L.offset.length, where = new Map();
   for (let j = 0; j < count; j++) where.set(wrap(L.from + j), j);
+  // (COTA's lane is ruler straight; measured from a centre line that wanders, its lines wobbled a metre)
+  const offset = K.scatter ? L.offset.map((v, j) => { let s = 0, m = 0; for (let i = Math.max(0, j - 12); i <= Math.min(count - 1, j + 12); i++) { s += L.offset[i]; m++; } return s / m; }) : L.offset;
   return { side: L.side || 1, from: L.from, count, has: k => where.has(wrap(k)), j: k => where.get(wrap(k)),
-           off: k => L.offset[where.get(wrap(k))], y: k => L.y[where.get(wrap(k))], entry: L.entry || [], exit: L.exit || [] };
+           off: k => offset[where.get(wrap(k))], y: k => L.y[where.get(wrap(k))], entry: L.entry || [], exit: L.exit || [] };
 })() : null;
+// A pit road's line: where the cars drove it, section by section, a little smoothed. (Real ground only.)
+const ROAD_HALF = 3.75;
+const smooth = t => t * t * (3 - 2 * t);
+const pitLines = K.ground && K.pitroads ? K.pitroads.map(p => ({ ...p, count: p.mid.length })) : [];      // (venues\pit_roads.py)
+const pitRoads = [];                  // (as built: the ground is pressed under them)
 const FADE = 30;                      // sections over which the ground beside the pit lane comes back to the level of the road
 // how much higher the pit lane's side of the circuit stands than the ground beside the road would, by section
 const pitRise = (() => {
@@ -164,8 +180,10 @@ const KERB = (() => {
   const out = { L: new Float32Array(n), R: new Float32Array(n) };
   for (const kerb of K.kerbs) {
     const len = kerb.to - kerb.from + 1, side = kerb.side === "left" ? out.L : out.R;
+    // (a wheel that strayed off a kerb reads as a kerb up to 17 m wide, and drew as a spike: COTA, Turns 6, 13 and 20)
+    const wide = kerb.outer.map((v, j) => Math.abs(v - kerb.inner[j])), most = [...wide].sort((a, b) => a - b)[len >> 1];
     for (let j = 0; j < len; j++)
-      side[wrap(kerb.from + j)] = Math.max(1.1, Math.abs(kerb.outer[j] - kerb.inner[j])) * clamp(Math.min(j + 0.3, len - 0.7 - j) / 2, 0.15, 1);
+      side[wrap(kerb.from + j)] = Math.max(1.1, K.ground ? Math.min(wide[j], most * 1.4, 3) : wide[j]) * clamp(Math.min(j + 0.3, len - 0.7 - j) / 2, 0.15, 1);
   }
   return out;
 })();
@@ -205,6 +223,7 @@ const WALL = (() => {
     lane.entry.forEach((v, j) => { if (v != null) { const k = wrap(lane.from - lane.entry.length + j); side[k] = Math.max(side[k], v + 8); } });
     lane.exit.forEach((v, j) => { if (v != null) { const k = wrap(lane.from + lane.count + j); side[k] = Math.max(side[k], v + 8); } });
   }
+  for (const [k, side, cap] of K.wallcap || []) { const A = side > 0 ? R : L; A[k] = Math.min(A[k], cap); }      // (a real stand stands there: venues\cota_place.py)
   L = ease(L, 7); R = ease(R, 7);
   for (let k = 0; k < n; k++) {
     // inside a bend the wall stays nearer than the bend's own centre, or it would fold over itself
@@ -222,7 +241,46 @@ const WALL = (() => {
     near = Math.sqrt(near);
     if (near < 22) W[k] = Math.max((sign < 0 ? -LEFT[k] : RIGHT[k]) + 3, W[k] - (22 - near));
   }
-  return { L: ease(L, 2), R: ease(R, 2) };
+  // Where two parts of the lap come close, each wall stops short of the other's: they halve what lies between them,
+  // and stand side by side at the pinch rather than crossing (COTA, between Turns 12 and 15).
+  if (K.ground) for (let pass = 0; pass < 14; pass++) {
+    const cut = { L: new Float32Array(n), R: new Float32Array(n) };
+    for (const [W, sign, c] of [[L, -1, cut.L], [R, 1, cut.R]]) for (let k = 0; k < n; k++) {
+      const p = at(k, sign * W[k]);
+      let best = 1e18, jb = -1;
+      for (let j = 0; j < n; j += 2) {
+        if (Math.min(wrap(j - k), wrap(k - j)) < 50) continue;
+        const q = K.centre[j], d = (q[0] - p[0]) ** 2 + (q[2] - p[2]) ** 2;
+        if (d < best) { best = d; jb = j; }
+      }
+      const q = K.centre[jb], nm = K.normal[jb], o = (p[0] - q[0]) * nm[0] + (p[2] - q[2]) * nm[1];
+      if (best - o * o > (3 * BIN) ** 2) continue;      // (past the end of that stretch, not beside it: a straight's own far end halved its walls, and Turn 11's outside wall came in to 10 m)
+      const room = (o > 0 ? R : L)[jb] + 2.5 - Math.abs(o);
+      if (room > 0) c[k] = room / 2;
+    }
+    for (const [W, sign, c] of [[L, -1, cut.L], [R, 1, cut.R]]) {
+      const soft = ease(c, 2);
+      for (let k = 0; k < n; k++) W[k] = Math.max((sign < 0 ? -LEFT[k] : RIGHT[k]) + 3, W[k] - Math.max(c[k], soft[k]));
+    }
+  }
+  const gap = new Uint8Array(n);       // sections with no wall on the pit side: the lane, and the pit roads, which have their own
+  if (K.ground) {
+    // (the rules above pull a wall in section by section, and it came out saw-toothed round Turn 6)
+    const calm = a => { const m = new Float32Array(n); for (let k = 0; k < n; k++) { let v = 1e9; for (let d = -4; d <= 4; d++) v = Math.min(v, a[wrap(k + d)]); m[k] = v; } return ease(m, 4); };
+    L = calm(L); R = calm(R);
+    const A = lane.side > 0 ? R : L;
+    for (const p of pitLines) {
+      const beyond = A[wrap(p.entry ? p.k0 - 1 : p.k0 + p.count)];
+      for (let j = 0; j < p.count; j++) {
+        const k = wrap(p.k0 + j), wide = p.mid[j] + ROAD_HALF + 1.2;
+        A[k] = Math.min(A[k], Math.max(beyond, wide));
+        if (A[k] > p.mid[j] - ROAD_HALF - 2.5) gap[k] = 1;      // (where the road's own barrier stands; a wall left between it and the circuit stays)
+      }
+    }
+    for (let j = 0; j < lane.count; j++) gap[wrap(lane.from + j)] = 1;
+  }
+  for (const [k, side, v] of K.walltrace || []) (side > 0 ? R : L)[k] = v;      // (the real barrier, off the aerial, where the run-off is far wider than the rule says: venues\cota_place.py)
+  return { L: ease(L, 2), R: ease(R, 2), gap };
 })();
 
 // how far from the line anything may be laid, each side, before it would cross the middle of a bend and fold over
@@ -233,6 +291,98 @@ const ROOM = (() => {
   return { L: ease(least(L), 3), R: ease(least(R), 3) };
 })();
 const within = (k, sign, d) => Math.min(d, (sign < 0 ? ROOM.L : ROOM.R)[wrap(k)]);
+
+/* THE REAL GROUND (K.ground: venues\cota_ground.py): lidar on the game's space, bent to meet its road. Laid as one
+   sheet, it cannot cross the road the way sand laid out from each wall did on a circuit with hills. Here it is
+   pressed just under everything laid along the lap: the road, the run-off to the wall, the pit lane. */
+function realGround() {
+  const g = K.ground, nx = g.nx, nz = g.nz, raw = Uint8Array.from(atob(g.data), c => c.charCodeAt(0)), q = new Uint16Array(raw.buffer);
+  const h = Float32Array.from(q, v => g.h0 + v * g.scale);
+  // (ground that the lidar has wrong: venues\cota_place.py. A stage's roof, read as a hill.)
+  for (const p of K.pads || []) for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const dx = g.x0 + i * g.step - p.c[0], dz = g.z0 + j * g.step - p.c[1], a = dx * p.to[0] + dz * p.to[1], b = dx * p.to[1] - dz * p.to[0];
+    const t = clamp(1 - Math.max(p.a[0] - a, a - p.a[1], p.b[0] - b, b - p.b[1], 0) / p.soft, 0, 1);
+    if (t > 0) h[j * nx + i] = lerp(h[j * nx + i], p.y, t * t * (3 - 2 * t));
+  }
+  const press = (x, z, y) => {
+    const ci = (x - g.x0) / g.step, cj = (z - g.z0) / g.step, i0 = Math.round(ci), j0 = Math.round(cj);
+    for (let j = j0 - 1; j <= j0 + 1; j++) for (let i = i0 - 1; i <= i0 + 1; i++) {
+      if (i < 0 || j < 0 || i >= nx || j >= nz) continue;
+      const a = j * nx + i;
+      if (h[a] > y) h[a] = y;
+    }
+  };
+  for (let k = 0; k < n; k++) {
+    const pit = lane && lane.has(k) ? lane.side : 0;
+    for (const sign of [-1, 1]) {
+      const reach = Math.abs((sign < 0 ? WALL.L : WALL.R)[k]) + (sign === pit ? 34 : 0);
+      for (let t = 0; t < (reach > 40 ? 1 : 0.1); t += 0.25) for (let d = 0; d <= reach + 3.9; d += 4) {      // (far out, the sections' rays fan apart: between them too)
+        const off = sign * d, c = K.centre[k], c2 = K.centre[wrap(k + 1)], nm = K.normal[k], n2 = K.normal[wrap(k + 1)];
+        press(lerp(c[0], c2[0], t) + lerp(nm[0], n2[0], t) * off, lerp(c[2], c2[2], t) + lerp(nm[1], n2[1], t) * off, verge(k, Math.min(reach, d) * sign) - 0.14);
+      }
+    }
+  }
+  for (const r of pitRoads) r.path.forEach((q, j) => { for (let u = -r.low(j) - 2; u <= r.wallU(j) + 2.9; u += 3) press(q[0] + r.out[j][0] * u, q[2] + r.out[j][1] * u, q[1] - 0.14); });
+  const pos = new Float32Array(nx * nz * 3), col = new Float32Array(nx * nz * 3), uv = new Float32Array(nx * nz * 2), idx = new Uint32Array((nx - 1) * (nz - 1) * 6);
+  let t = 0;
+  for (let j = 0; j < nz; j++) for (let i = 0; i < nx; i++) {
+    const a = j * nx + i, x = g.x0 + i * g.step, z = g.z0 + j * g.step;
+    pos[a * 3] = x; pos[a * 3 + 1] = h[a]; pos[a * 3 + 2] = z; uv[a * 2] = x / 12; uv[a * 2 + 1] = z / 12;
+    // Texas in October: straw, in drifts of tired green
+    const m = 0.5 + 0.28 * Math.sin(x * 0.013 + 1.3 * Math.sin(z * 0.009)) + 0.22 * Math.sin(z * 0.017 + 1.7 * Math.sin(x * 0.011)), s = clamp(m, 0, 1);
+    col[a * 3] = 1.02 - 0.42 * s; col[a * 3 + 1] = 0.98 - 0.1 * s; col[a * 3 + 2] = 0.72 - 0.16 * s;
+    if (i < nx - 1 && j < nz - 1) { idx[t++] = a; idx[t++] = a + nx; idx[t++] = a + 1; idx[t++] = a + 1; idx[t++] = a + nx; idx[t++] = a + nx + 1; }
+  }
+  const geo = new THREE.BufferGeometry();
+  geo.setAttribute("position", new THREE.BufferAttribute(pos, 3)); geo.setAttribute("uv", new THREE.BufferAttribute(uv, 2)); geo.setAttribute("color", new THREE.BufferAttribute(col, 3));
+  geo.setIndex(new THREE.BufferAttribute(idx, 1)); geo.computeVertexNormals();
+  g.geo = geo;
+  return geo;
+}
+
+// The paddock and the car parks: OSM's outlines painted a metre to the pixel on a copy of the ground, so their edges
+// are sharp though the ground's grid is 8 m, and they follow its hills.
+function pavedGround() {
+  const g = K.ground, W = (g.nx - 1) * g.step, H = (g.nz - 1) * g.step, c = document.createElement("canvas");
+  c.width = Math.round(W); c.height = Math.round(H);
+  const x = c.getContext("2d");
+  for (const p of K.paved) {
+    x.beginPath();
+    p.pts.forEach(([a, b], i) => x[i ? "lineTo" : "moveTo"](a - g.x0, b - g.z0));
+    if (p.w) { x.strokeStyle = p.c; x.lineWidth = p.w; x.lineJoin = x.lineCap = "round"; x.stroke(); continue; }      // (a road, by its middle)
+    x.fillStyle = p.c; x.closePath(); x.fill();
+  }
+  const geo = g.geo.clone(), pos = geo.attributes.position, uv = geo.attributes.uv;
+  for (let i = 0; i < pos.count; i++) uv.setXY(i, (pos.getX(i) - g.x0) / W, 1 - (pos.getZ(i) - g.z0) / H);
+  geo.deleteAttribute("color");
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 8;
+  return { geo, map };
+}
+
+// Paint on a run-off, drawn in the world's own coordinates on a canvas and laid over the run-off's strips: K.runpaint
+// (venues\cota_place.py), a region at a time, so a star 30 m across lies across however the road's sections fall.
+function paintedMaterial(P) {
+  const c = document.createElement("canvas"), x = c.getContext("2d");
+  c.width = Math.round((P.box[2] - P.box[0]) * P.res); c.height = Math.round((P.box[3] - P.box[1]) * P.res);
+  x.scale(P.res, P.res); x.lineJoin = "round";
+  const shapes = () => {
+    for (const s of P.shapes) {
+      x.beginPath();
+      s.pts.forEach(([a, b], i) => x[i ? "lineTo" : "moveTo"](a - P.box[0], b - P.box[1]));
+      x.closePath(); x.fillStyle = s.c; x.fill();
+      if (s.edge) { x.strokeStyle = s.edge; x.lineWidth = s.w; x.stroke(); }
+    }
+  };
+  const map = new THREE.CanvasTexture(c);
+  map.colorSpace = THREE.SRGBColorSpace; map.anisotropy = 16;
+  if (P.img) {        // (a picture of the whole lap's run-offs, read off the aerial: shapes go on top once it is in)
+    const im = new Image();
+    im.onload = () => { x.save(); x.setTransform(1, 0, 0, 1, 0, 0); x.drawImage(im, 0, 0, c.width, c.height); x.restore(); shapes(); map.needsUpdate = true; };
+    im.src = P.img;
+  } else shapes();
+  return new THREE.MeshStandardMaterial({ map, transparent: true, depthWrite: false, roughness: 0.75, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -2.5, polygonOffsetUnits: -2.5 });
+}
 
 // A strip laid along the lap. Each column is a function of the section giving [metres right of the line, height
 // above the ground there, or instead an absolute height as a third value]. Things that lie on one another are
@@ -303,6 +453,7 @@ function buildCircuit() {
   const mGravel = new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, map: tex(512, 512, (c, w, h) => speckle(c, w, h, "#7f7157", 40000, 0.4, 3)), vertexColors: true, roughness: 1, side: both });
   const mSand = new THREE.MeshStandardMaterial({ map: tex(256, 256, (c, w, h) => speckle(c, w, h, "#b9a37a", 9000, 0.3, 3)), vertexColors: true, roughness: 1, side: both });      // sand (it was a brown, "#6b5c44", and read as dirt)
   toySkin.push([mSand, { map: null, vertexColors: false, color: new THREE.Color(TOY.ground) }]);      // (the ground beyond the walls shades away to black, for the night)
+  const mRedEdge = new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2, map: tex(256, 256, (c, w, h) => speckle(c, w, h, "#b4453a", 12000, 0.14, 1.5)), roughness: 0.85, side: both });
   const mConcrete = new THREE.MeshStandardMaterial({ polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3, map: tex(256, 256, (c, w, h) => speckle(c, w, h, "#5d5e60", 9000, 0.07, 1)), roughness: 0.75, side: both });      // (its speckle is slight: the picture is stretched over seven metres of pit lane, and anything more reads as cobbles from low down)
 
   // Photographs of the real surfaces, where there are some to fetch (replay3d_venue.js, surfaced): the road's stones
@@ -315,7 +466,7 @@ function buildCircuit() {
   // the far ground: dark, the circuit is the only thing lit out here
   const ground = lay(new THREE.PlaneGeometry(12000, 12000), new THREE.MeshStandardMaterial({ color: 0x0b0a08, roughness: 1 }));
   ground.rotation.x = -Math.PI / 2; ground.position.y = floor;
-  farGround = ground;
+  farGround = ground; ground.userData.ground = true;      // (what lies along the ground is marked so: groundTop in replay3d_venue.js lays lawns and car parks on it)
 
   // the road, eleven strips across so the line the field drove can show as the darker, rubbered-in strip it is
   const across = [-1, -0.5, -3.2, -2, -1, 0, 1, 2, 3.2, 0.5, 1];
@@ -372,14 +523,15 @@ function buildCircuit() {
   }, { repeat: [3.4, 2.7] });
   for (const sign of [-1, 1]) {
     const E = k => (sign < 0 ? LEFT : RIGHT)[k], W = k => sign * (sign < 0 ? WALL.L : WALL.R)[k];
-    for (let k = 0; k < n; k += 1.5) { const p = at(Math.round(k), W(Math.round(k)) + sign * 0.2); fencePosts.push([p[0], p[1] + 2.7, p[2], 3.3]); }
+    const stood = k => !(K.ground && lane.side === sign && WALL.gap[wrap(k)]);
+    for (let k = 0; k < n; k += 1.5) { if (!stood(Math.round(k))) continue; const p = at(Math.round(k), W(Math.round(k)) + sign * 0.2); fencePosts.push([p[0], p[1] + 2.7, p[2], 3.3]); }
     const depth = k => Math.abs(W(k) - E(k));
     const pitSide = lane && lane.side === sign;
     const out = (k, d) => E(k) + sign * Math.min(d, depth(k));        // d metres beyond the edge, never past the wall
     const found = K.loose && K.loose[sign < 0 ? "left" : "right"] || [];
     // gravel: on the deep side of a bend, and anywhere a wheel found it; opening and closing gently
     const wants = new Float32Array(n);
-    for (let k = 0; k < n; k++) wants[k] = (!V && depth(k) > 21 && !(pitSide && lane.has(k))) || found[k] != null ? 1 : 0;      // (a circuit that has been looked up has gravel only where a wheel found it: its run-off is paint)
+    for (let k = 0; k < n; k++) wants[k] = !K.ground && ((!V && depth(k) > 21 && !(pitSide && lane.has(k))) || found[k] != null) ? 1 : 0;      // (a circuit that has been looked up has gravel only where a wheel found it: its run-off is paint)
     const open = ease(wants, 6), from = new Float32Array(n);
     for (let k = 0; k < n; k++) from[k] = found[k] != null ? clamp(found[k] - Math.abs(E(k)) - 0.6, pitSide ? RAMP[1] : SLOPE_OUT, 7) : 7;
     const start = ease(from, 5);
@@ -389,19 +541,30 @@ function buildCircuit() {
     if (!venuePaint(sign, E, W, lay)) {                               // a circuit that has been looked up paints its own run-off (replay3d_venue.js)
       lay(strip([k => [out(k, RAMP[0]), 0], k => [out(k, SLOPE_OUT), 0], k => [out(k, RAMP[1]), 0], k => [out(k, Math.max(6, depth(k) * 0.5)), 0], k => [W(k), 0]],
                 { shade: (k, c) => [1, 1, 0.97, 0.92, 0.8][c] }), mRunoff);
-      lay(strip([k => [E(k), 0], k => [out(k, RAMP[0]), 0]], { tile: 4 }), mAstro);
+      if (K.ground) lay(strip([k => [E(k), 0], k => [out(k, RAMP[0]), 0], k => [out(k, SLOPE_OUT), 0]], { tile: 4 }), mRedEdge);      // (COTA's road has a red band outside its white line, not astroturf)
+      else lay(strip([k => [E(k), 0], k => [out(k, RAMP[0]), 0]], { tile: 4 }), mAstro);
+      for (const P of K.runpaint || []) {
+        if (!P.mat) P.mat = paintedMaterial(P);
+        lay(strip([k => [E(k), 0], k => [out(k, RAMP[0]), 0], k => [out(k, SLOPE_OUT), 0], k => [out(k, RAMP[1]), 0], k => [out(k, Math.max(6, depth(k) * 0.5)), 0], k => [W(k), 0]],
+                  { uv: (k, c, off) => { const p = K.centre[k], nm = K.normal[k]; return [(p[0] + nm[0] * off - P.box[0]) / (P.box[2] - P.box[0]), 1 - (p[2] + nm[1] * off - P.box[1]) / (P.box[3] - P.box[1])]; } }), P.mat);
+      }
     }
     lay(strip([k => [E(k) + sign * g0(k), 0], k => [E(k) + sign * (g0(k) + g1(k)) / 2, 0], k => [E(k) + sign * g1(k), 0]],
               { tile: 5, shade: (k, c) => [1, 0.95, 0.88][c] }), mGravel);
     // beyond the wall the light falls away into the dark
-    lay(strip([k => [W(k), -0.02], k => [sign * within(k, sign, Math.abs(W(k)) + 26), -0.02], k => [sign * within(k, sign, Math.abs(W(k)) + 110), 0, floor + 0.05]],
-              { tile: 10, shade: (k, c) => [0.86, 0.46, 0.04][c] }), mSand);      // (sand under the lamps is pale: at half strength and gone in fourteen metres it was dark earth)
+    if (!K.ground) lay(strip([k => [W(k), -0.02], k => [sign * within(k, sign, Math.abs(W(k)) + 26), -0.02], k => [sign * within(k, sign, Math.abs(W(k)) + 110), 0, floor + 0.05]],
+              { tile: 10, shade: (k, c) => [0.86, 0.46, 0.04][c] }), mSand).userData.ground = true;      // (sand under the lamps is pale: at half strength and gone in fourteen metres it was dark earth)
     // the wall: a face and a top, with a crisp edge between them
-    lay(strip([k => [W(k), -0.05], k => [W(k), 1.05], k => [W(k), 1.05], k => [W(k) + sign * 0.45, 1.05]],
-              { uv: (k, c, off, dist) => [-sign * dist / WALL_RUN(), c === 0 ? 0 : c === 1 ? 1 : 0.02] }), mWall, { cast: true });
-    lay(strip([k => [W(k) + sign * 0.46, -0.05], k => [W(k) + sign * 0.46, 1.05]], { tile: 3 }), mWallBack);      // (its back: bare concrete, not its boards seen from behind)
-    // a catch fence standing on it: posts every four metres and the mesh between
-    lay(strip([k => [W(k) + sign * 0.2, 1.05], k => [W(k) + sign * 0.2, 4.3]], { uv: (k, c, off, dist) => [dist / 4, c] }), mFence);
+    const spans = [];
+    if (K.ground && lane.side === sign) { for (let k = 0, on = -1; k <= n; k++) { const up = k < n && stood(k); if (up && on < 0) on = k; if (!up && on >= 0) { spans.push({ from: on, count: k - on + 1 }); on = -1; } } }
+    else spans.push({});
+    for (const span of spans) {
+      lay(strip([k => [W(k), -0.05], k => [W(k), 1.05], k => [W(k), 1.05], k => [W(k) + sign * 0.45, 1.05]],
+                { ...span, uv: (k, c, off, dist) => [-sign * dist / WALL_RUN(), c === 0 ? 0 : c === 1 ? 1 : 0.02] }), mWall, { cast: true });
+      lay(strip([k => [W(k) + sign * 0.46, -0.05], k => [W(k) + sign * 0.46, 1.05]], { ...span, tile: 3 }), mWallBack);      // (its back: bare concrete, not its boards seen from behind)
+      // a catch fence standing on it: posts every four metres and the mesh between
+      lay(strip([k => [W(k) + sign * 0.2, 1.05], k => [W(k) + sign * 0.2, 4.3]], { ...span, uv: (k, c, off, dist) => [dist / 4, c] }), mFence);
+    }
     // red and white blocks in front of it on the outside of the bends
     let run = null;
     for (let k = 0; k <= n; k++) {
@@ -432,7 +595,15 @@ function buildCircuit() {
   if ((K.grid || []).length) G.add(gantry(K.grid));
 
   // ---- the pit lane and what stands beside it
-  if (lane) pits(G, lay, { mConcrete, mPaint, mYellow, mTarmac, mWall });
+  if (lane) pits(G, lay, { mConcrete, mPaint, mYellow, mTarmac, mWall, mWallBack });
+  if (K.ground) farGround.position.y = K.ground.h0 - 2;      // (the flat far ground goes under the hills: it stood over the valleys)
+  if (K.ground) lay(realGround(), new THREE.MeshStandardMaterial({ map: tex(256, 256, (c, w, h) => speckle(c, w, h, "#a7a074", 14000, 0.28, 2)), vertexColors: true, roughness: 1, side: both })).userData.ground = true;
+  if (K.paved) {
+    const { geo, map } = pavedGround();
+    lay(geo, new THREE.MeshStandardMaterial({ map, transparent: true, alphaTest: 0.5, roughness: 0.92, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1, side: both }));
+  }
+  for (const m of K.landmarks || []) venueModel(lay, m.name, [m.at[0], m.y, m.at[1]], m.turn, [], m.lean);
+  for (const s of K.scatter || []) vModel(s.file, parts => vCopies(lay, vMerge(s.node ? parts.filter(p => p.chain.includes(s.node)) : parts), s.places, { cast: s.cast ?? s.places.length < 60, wear: (kind, part) => vLook(part.material) }));      // the rest of the suite (venues\cota_place.py)      // Astra's models, where they really stand (venues\cota_ground.py)
   if (V) { venueBuild(lay); venueProps(lay); }      // a circuit that has been looked up: its stands, its buildings, what is beyond its fence; and things somebody made properly, where they are on this PC (replay3d_venue.js)
 
   // ---- floodlights: masts down both sides, each a glow in the night
@@ -443,6 +614,7 @@ function buildCircuit() {
   // one each side, in front of the grandstand too, and on the pits' side they stand behind the pit building.)
   const own = V && V.masts, every = own ? Math.max(4, Math.round(own.every / BIN)) : 13, tall = own ? own.h : 24, headWide = own ? own.heads * 1.7 : 4.6;
   for (let k = 0, i = 0; k < n; k += every, i++) for (const sign of own ? [-1, 1] : [i % 2 ? -1 : 1]) {
+    if (K.landmarks) continue;                                             // (a real circuit with no floodlights: COTA races by day)
     if (!own && lane && lane.has(k) && sign !== lane.side) continue;       // the grandstand has its own lights
     // (a venue's stand behind the television cameras, which are 2.5 m beyond the wall)
     const stand = q => { const w = sign < 0 ? WALL.L[q] : WALL.R[q], pitSide = lane && lane.has(q) && sign === lane.side; return at(q, sign * within(q, sign, own ? (pitSide ? Math.max(w + 10, vPitBack + 6) : w + 10) : w + 5)); };
@@ -459,21 +631,29 @@ function buildCircuit() {
     dummy.position.set(m.p[0], m.p[1] + tall + 0.4, m.p[2]); dummy.lookAt(c[0], c[1], c[2]); dummy.updateMatrix(); head.setMatrixAt(i, dummy.matrix); face.setMatrixAt(i, dummy.matrix);
     glow.push(m.p[0], m.p[1] + tall + 0.4, m.p[2]);
     MASTS.push({ x: m.p[0], y: m.p[1] + tall + 0.4, z: m.p[2], tx: c[0], ty: c[1], tz: c[2] });
+    floodLamp(m.p[0], m.p[2], tall + 0.4, headWide, c[0] - m.p[0], c[2] - m.p[2], 340);      // its light on the ground (FLOOD): as strong as its head is wide, aimed at the road
   });
   G.add(pole, head, face);
   for (const mesh of [pole, head, face]) mastsListed(mesh);
   if (own) vModel("mast", parts => {      // the venue's masts as somebody made them properly (venues\props.py: on this PC), in place of the poles drawn here
     const lit = new THREE.MeshBasicMaterial({ color: new THREE.Color(6, 5.5, 4.6) });
+    // (no shadow of their own: a mast's light is on top of it, so it throws none across the road. With the light
+    // brought down to 45 degrees, 15 Oct 2026, each laid a long dark lattice over the track)
     for (const mesh of vCopies(lay, parts, masts.map(m => { const c = K.centre[m.k]; return [m.p[0], m.p[1], m.p[2], Math.atan2(-(c[2] - m.p[2]), c[0] - m.p[0]) + MAST_FACES, tall / 27.1]; }),
-                               { wear: kind => (kind === "lamp" ? lit : steel) })) mastsListed(mesh);
+                               { cast: false, wear: kind => (kind === "lamp" ? lit : steel) })) mastsListed(mesh);
     pole.visible = head.visible = face.visible = false;
   });
+  // Each mast head's glow. It was a ball 21 m across (30 where the masts are fewer), half bright out to a fifth of
+  // its width, and it is sized in the world, so from a car going past a mast it filled half the picture (Eric, 15 Oct
+  // 2026: "any way we can clean up the ball bloom on the lights? or at least reduce it?"). Now a third of the size,
+  // its light gathered into a small core with a faint skirt: a lamp seen through a lens, not a ball in the air.
   const glowGeo = new THREE.BufferGeometry(); glowGeo.setAttribute("position", new THREE.Float32BufferAttribute(glow, 3));
-  const halo = new THREE.Points(glowGeo, new THREE.PointsMaterial({ map: tex(64, 64, (c, w) => {
+  const halo = new THREE.Points(glowGeo, new THREE.PointsMaterial({ map: tex(128, 128, (c, w) => {
     const g = c.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2);
-    g.addColorStop(0, "rgba(255,246,225,1)"); g.addColorStop(0.18, "rgba(255,240,210,0.5)"); g.addColorStop(0.5, "rgba(255,230,190,0.1)"); g.addColorStop(1, "rgba(255,230,190,0)");
+    g.addColorStop(0, "rgba(255,246,225,1)"); g.addColorStop(0.06, "rgba(255,242,215,0.6)"); g.addColorStop(0.16, "rgba(255,236,200,0.16)");
+    g.addColorStop(0.4, "rgba(255,230,190,0.035)"); g.addColorStop(1, "rgba(255,230,190,0)");
     c.fillStyle = g; c.fillRect(0, 0, w, w);
-  }, { repeat: false }), size: own ? 21 : 30, sizeAttenuation: true, transparent: true, opacity: own ? 0.62 : 0.8, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));      // (twice as many masts at a venue: each a smaller glow)
+  }, { repeat: false }), size: own ? 7.5 : 10, sizeAttenuation: true, transparent: true, opacity: own ? 0.75 : 0.85, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));      // (twice as many masts at a venue: each a smaller glow)
   G.add(halo);
   halo.userData.home = Float32Array.from(glow); mastSet.halo = halo;
   nightOnly.push(halo);
@@ -535,17 +715,19 @@ function gantry(grid) {
     if (ahead > best) { best = ahead; front = near; }
   }
   const k = wrap(front + 5), g = new THREE.Group(), c = K.centre[k];
-  g.position.set(c[0], c[1], c[2]); g.rotation.y = heading(k);           // local +z down the road, +x to the driver's left
+  g.position.set(c[0], c[1], c[2]); g.rotation.y = heading(k); g.name = "gantry";           // local +z down the road, +x to the driver's left
   const steel = new THREE.MeshStandardMaterial({ color: 0x23262b, roughness: 0.5, metalness: 0.6 });
   const xl = -LEFT[k] + 2.0, xr = -(RIGHT[k] + 2.0), xm = -(LEFT[k] + RIGHT[k]) / 2, H = 6.6;
+  g.userData.span = { xl, xr, xm, H, k };
   const frame = [box(0.5, H + 0.6, 0.5, xl, (H + 0.6) / 2, 0), box(0.5, H + 0.6, 0.5, xr, (H + 0.6) / 2, 0), box(xl - xr + 0.5, 0.7, 0.6, (xl + xr) / 2, H + 0.5, 0)];
   const bars = new THREE.Mesh(merge(frame), steel); bars.castShadow = true; g.add(bars);
   const [wide, high, back, words] = V ? [xl - xr - 1.2, 2.4, vHex("maroon"), "SLAYTER LEAGUE      SLAYTER LEAGUE"] : [9, 1.3, "#0b0c0e", K.track.toUpperCase()];      // (a circuit that has been looked up: a banner the width of the road, the title on it twice)
   const banner = new THREE.MeshBasicMaterial({ map: tex(1024, Math.round(1024 * high / wide), (cx, w, h) => {
     cx.fillStyle = back; cx.fillRect(0, 0, w, h); cx.fillStyle = "#f4f4f0"; cx.font = `800 ${Math.round(h * 0.6)}px system-ui, Segoe UI, Arial, sans-serif`; cx.textAlign = "center"; cx.textBaseline = "middle"; cx.fillText(words, w / 2, h / 2 + 2, w - 30);
   }, { repeat: false }) });
-  g.add(new THREE.Mesh(new THREE.PlaneGeometry(wide, high).rotateY(Math.PI).translate(xm, H + 1.0 + high / 2, -0.32), banner));
-  if (V) g.add(new THREE.Mesh(new THREE.PlaneGeometry(wide, high).translate(xm, H + 1.0 + high / 2, 0.32), banner));       // and on its other face, for whoever comes the other way
+  const banners = [new THREE.Mesh(new THREE.PlaneGeometry(wide, high).rotateY(Math.PI).translate(xm, H + 1.0 + high / 2, -0.32), banner)];
+  if (V) banners.push(new THREE.Mesh(new THREE.PlaneGeometry(wide, high).translate(xm, H + 1.0 + high / 2, 0.32), banner));       // and on its other face, for whoever comes the other way
+  g.add(...banners);
   const lampGeo = new THREE.CircleGeometry(0.17, 16).rotateY(Math.PI), plain = [];
   for (let i = 0; i < 5; i++) {
     const x = xm + (2 - i) * 1.25;       // the first light is the one on the drivers' left: +x
@@ -579,18 +761,91 @@ function gantry(grid) {
     hang.position.set(xm, H - 0.2 - 1.5 * size, -0.25); g.add(hang);
     for (const m of plain) m.visible = false;
   });
+  // Where the gantry built in Blender is (venues\make\gantry.py: a column each side on a concrete foot, a beam faced
+  // with the league's boards and trimmed in white, a railed walkway on top, lamps under it), it stands in place of
+  // the posts, beam and banners drawn here, stretched to this road's width. Which lamps are lit is the page's to
+  // say, so the panel stays its own, and so do the repeaters on the columns' faces (as real gantries have, for the
+  // back of the grid): each column of five lit with the panel's column of the same place.
+  if (V) vModel("start_gantry_shell", parts => {
+    const model = new THREE.Group(), bound = new THREE.Box3();
+    for (const q of parts) {
+      const m = new THREE.Mesh(q.geometry, vLook(q.material)); m.castShadow = true; m.receiveShadow = true; model.add(m);
+      q.geometry.computeBoundingBox(); bound.union(q.geometry.boundingBox);
+    }
+    const made = bound.max.x - bound.min.x - 1.3;             // (between its columns' middles: its feet reach 0.65 past each)
+    model.scale.x = (xl - xr) / made; model.position.x = (xl + xr) / 2; model.rotation.y = Math.PI;      // (it was made facing -y: the grid is at -z here)
+    g.add(model);
+    bars.visible = false;
+    for (const b of banners) b.visible = false;
+    const small = new THREE.CircleGeometry(0.075, 12).rotateY(Math.PI);
+    for (const cx of [xl, xr]) {
+      const back = new THREE.Mesh(box(1.75, 0.6, 0.16, cx, 3.6, -0.53), steel); back.castShadow = true; g.add(back);
+      for (let i = 0; i < 5; i++) for (const dy of [0.12, -0.12]) {
+        const lamp = new THREE.Mesh(small, startLights[i]); lamp.position.set(cx + (2 - i) * 0.32, 3.6 + dy, -0.615); g.add(lamp);
+      }
+    }
+  });
   return g;
+}
+// A pit road as the road it is, built along the path the cars drove and not out from the circuit's centre line: round a
+// bend as tight as Turn 20 lines laid out from the centre fold over themselves, and COTA's entry runs 33 m inside it.
+// It widens to the lane where it meets it, runs into the road's edge at its far end, and has a barrier down its outside.
+function pitRoad(p, s, E, M, lay) {
+  const rows = p.count, near = p.entry ? rows - 1 : 0, far = rows - 1 - near, inner = Math.abs(lane.off(wrap(p.entry ? lane.from : lane.from + lane.count - 1)));
+  const atLane = j => smooth(clamp(1 - Math.abs(j - near) / 18, 0, 1)), atRoad = (j, len) => smooth(clamp(Math.abs(j - far) / len, 0, 1));
+  const raw = p.mid.map((m, j) => {
+    const k = wrap(p.k0 + j), c = K.centre[k], nm = K.normal[k], o = s * lerp(Math.abs(E(k)), lerp(m, inner, smooth(clamp(1 - Math.abs(j - near) / 10, 0, 1))), atRoad(j, 3));
+    return [c[0] + nm[0] * o, verge(k, o), c[2] + nm[1] * o];
+  });
+  const path = raw.map((_, j) => { const v = [0, 0, 0]; let m = 0; for (let i = Math.max(0, j - 3); i <= Math.min(rows - 1, j + 3); i++) { v[0] += raw[i][0]; v[1] += raw[i][1]; v[2] += raw[i][2]; m++; } return v.map(a => a / m); });
+  path[0] = raw[0]; path[rows - 1] = raw[rows - 1];
+  const out = path.map((q, j) => {      // (the way across it, away from the circuit)
+    const a = path[Math.max(0, j - 2)], b = path[Math.min(rows - 1, j + 2)], tx = b[0] - a[0], tz = b[2] - a[2], t = Math.hypot(tx, tz) || 1, nm = K.normal[wrap(p.k0 + j)];
+    const ux = tz / t, uz = -tx / t, flip = (ux * nm[0] + uz * nm[1]) * s < 0 ? -1 : 1;
+    return [ux * flip, uz * flip];
+  });
+  // (never past the road's own edge: where it runs into the circuit its inner line would be drawn across the racing line)
+  const clearOf = path.map((q, j) => { const k = wrap(p.k0 + j), c = K.centre[k], nm = K.normal[k]; return Math.abs((q[0] - c[0]) * nm[0] + (q[2] - c[2]) * nm[1]) - Math.abs(E(k)); });
+  const hiw = j => lerp(ROAD_HALF * atRoad(j, 8) + 0.15, 11.5, atLane(j)), low = j => Math.min(lerp(ROAD_HALF, 3.3, atLane(j)), Math.max(0.05, clearOf[j]));
+  const band = (cols, uv, colour) => {
+    const m = cols.length, pos = new Float32Array(rows * m * 3), tex = new Float32Array(rows * m * 2), shade = new Float32Array(rows * m * 3).fill(0.95), idx = [];
+    for (let j = 0; j < rows; j++) for (let c = 0; c < m; c++) {
+      const [u, up] = cols[c](j), i = j * m + c;
+      pos[i * 3] = path[j][0] + out[j][0] * u; pos[i * 3 + 1] = path[j][1] + up; pos[i * 3 + 2] = path[j][2] + out[j][1] * u;
+      const t = uv(j, c, u); tex[i * 2] = t[0]; tex[i * 2 + 1] = t[1];
+      if (j && c) idx.push(i - m - 1, i - m, i - 1, i - m, i, i - 1);
+    }
+    const g = new THREE.BufferGeometry();
+    g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.BufferAttribute(tex, 2));
+    if (colour) g.setAttribute("color", new THREE.BufferAttribute(shade, 3));
+    g.setIndex(idx); g.computeVertexNormals();
+    return g;
+  };
+  const metres = j => j * BIN;
+  lay(band([-1, -0.5, 0, 0.5, 1].map(f => j => [lerp(-low(j), hiw(j), (f + 1) / 2), 0.02]), (j, c, u) => [u / 6, metres(j) / 6], true), M.mTarmac);
+  lay(band([j => [hiw(j) - 0.32, 0.03], j => [hiw(j) - 0.17, 0.03]], (j, c) => [c, metres(j)]), M.mPaint);
+  lay(band([j => [-low(j) + 0.17, 0.03], j => [-low(j) + (clearOf[j] < 1.6 ? 0.17 : 0.32), 0.03]], (j, c) => [c, metres(j)]), M.mPaint);      // (none where the circuit's own edge line runs beside it)
+  // the barrier down its outside, boards facing the road, meeting the circuit's wall at its far end
+  const wallBeyond = (s < 0 ? WALL.L : WALL.R)[wrap(p.entry ? p.k0 - 1 : p.k0 + p.count)];
+  const wallU = j => lerp(Math.max(0.8, wallBeyond - p.mid[j]), Math.max(hiw(j), ROAD_HALF) + 1.2, atRoad(j, 12));
+  lay(band([j => [wallU(j), -0.05], j => [wallU(j), 1.05], j => [wallU(j), 1.05], j => [wallU(j) + 0.45, 1.05]],
+           (j, c) => [metres(j) / WALL_RUN(), c === 0 ? 0 : c === 1 ? 1 : 0.02]), M.mWall, { cast: true });
+  lay(band([j => [wallU(j) + 0.46, -0.05], j => [wallU(j) + 0.46, 1.05]], (j, c) => [c, metres(j) / 3]), M.mWallBack);
+  pitRoads.push({ path, out, hiw, low, wallU });
 }
 function pits(G, lay, M) {
   const s = lane.side, first = lane.from, last = lane.from + lane.count - 1;
   const E = k => (s < 0 ? LEFT : RIGHT)[wrap(k)];
   // the lane itself, and the roads that join it to the circuit (all of it lying on the ground as verge() has it)
   lay(strip([k => [lane.off(k) - s * 3.3, 0], k => [lane.off(k) + s * 11.5, 0]], { from: first, count: lane.count, tile: 7 }), M.mConcrete);
+  if (K.scatter) lay(strip([k => [lane.off(k) + s * 3.3, 0], k => [lane.off(k) + s * 14, 0]], { from: first, count: 94, tile: 7 }),      // (COTA's apron is pale concrete right up to the garages)
+                     new THREE.MeshStandardMaterial({ color: 0xc4beaf, roughness: 0.85, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }));
   for (const edge of [-3.1, 2.5]) lay(strip([k => [lane.off(k) + s * edge, 0], k => [lane.off(k) + s * (edge + 0.14), 0]],
                                             { from: first + 4, count: lane.count - 8 }), edge < 0 ? M.mPaint : M.mYellow);
   const join = (list, k0) => {
     let a = list.findIndex(v => v != null), b = list.length - 1 - [...list].reverse().findIndex(v => v != null);
     if (a < 0) return;
+    if (K.ground) return;      // (laid along its own line below: pitRoad)
     const far = (k, j) => (list[a + j] ?? Math.abs(E(k))) + 0.9;                       // how far out the road reaches, from the line
     const step = (d, back = 0) => (k, j) => [s * Math.min(Math.abs(E(k)) + d, far(k, j) - back), 0];
     lay(strip([(k, j) => [E(k) - s * 0.2, 0], step(RAMP[0]), step(SLOPE_OUT), step(RAMP[1]), step(1e9)],
@@ -598,6 +853,7 @@ function pits(G, lay, M) {
     lay(strip([step(1e9, 0.3), step(1e9, 0.15)], { from: k0 + a, count: b - a + 1 }), M.mPaint);
   };
   join(lane.entry, first - lane.entry.length); join(lane.exit, last + 1);
+  pitLines.forEach(p => pitRoad(p, s, E, M, lay));
   // the pit wall, between the racing and the working
   const wallAt = k => (E(k) + lane.off(k) - s * 3.3) / 2;
   lay(strip([k => [wallAt(k) - s * 0.22, 0], k => [wallAt(k) - s * 0.22, 1.1], k => [wallAt(k) - s * 0.22, 1.1],
@@ -618,7 +874,8 @@ function pits(G, lay, M) {
   const a = where[0].k - 5, b = where[where.length - 1].k + 5, count = b - a + 1;
   const bay = where.length > 1 ? (where[where.length - 1].k - where[0].k) * BIN / (where.length - 1) : 13;
   const front = Math.abs(where[Math.floor(where.length / 2)].off) + 4.4, back = front + 17, top = 9.4;
-  const y0 = k => lane.y(lane.has(k) ? k : first);
+  const y0 = k => lane.y(lane.has(k) ? k : wrap(k - last) < wrap(first - k) ? last : first);      // (beyond the lane, the height of its nearer end: the paddock's paving went back up to where the lane began just past the pit exit, a step of 1.3 m at Lusail under two marquees)
+  if (K.scatter) return;      // (the real pit building stands there: venues\cota_place.py)
   if (V && V.pit) { venuePits(lay, { s, front, bay, first: where[0].k, y0, wall: wallAt }); return; }      // a circuit that has been looked up has its own pit building, and its stands are where they really are
   const u = (k, c, o, dist) => (dist - where[0].k * BIN) / bay + 0.5;
   const mShell = new THREE.MeshStandardMaterial({ color: 0x7d8187, roughness: 0.6, side: both });
@@ -669,6 +926,83 @@ function pits(G, lay, M) {
     lay(quad([p[0], p[1], p[2]], [q[0], q[1], q[2]], [q[0], q[1] + 14.5, q[2]], [p[0], p[1] + 3, p[2]]), mShell, { cast: true });
   }
 }
+/* THE FLOODLIGHTS' LIGHT ON THE GROUND. The place is lit by two lamps a long way off, and they lit a dune a
+   kilometre from the road as brightly as the road: at night it read as an evening (Eric, 15 Oct 2026: "i do think
+   the lighting in the game could use another approach maybe"). Here the light each mast, each short lamp on the
+   fence and each lamp beyond it throws on the ground (as much as it is high, over the distance from it cubed; a
+   mast's most of all the way it is aimed, a little behind) is added up once on a grid over the whole place, made 1
+   for what the middle of the road gets on the whole, and every lit material of the circuit has its light multiplied
+   by it where it stands (floodPatch): the road as it was, a little more under each mast, the edges lifted by the
+   short lamps, and the desert going dark within 150 m but for the pools round the car parks and along the road
+   outside. The cars are lit as they were: they are always on the lit road. */
+const floodSmooth = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+function floodLamp(x, z, h, power, ax = 0, az = 0, reach = 300) {      // a lamp: where, how high over what it lights, how strong, which way it is aimed (none: all round), how far it is worth counting
+  const a = Math.hypot(ax, az);
+  FLOOD.lamps.push({ x, z, h, power, ax: a ? ax / a : 0, az: a ? az / a : 0, aimed: a > 0, reach });
+}
+function floodBake() {
+  const L = FLOOD.lamps;
+  if (!L.length) return;
+  let x0 = Infinity, z0 = Infinity, x1 = -Infinity, z1 = -Infinity;
+  const grow = (x, z) => { x0 = Math.min(x0, x); x1 = Math.max(x1, x); z0 = Math.min(z0, z); z1 = Math.max(z1, z); };
+  for (const c of K.centre) grow(c[0], c[2]);
+  for (const l of L) grow(l.x, l.z);
+  x0 -= 400; z0 -= 400; x1 += 400; z1 += 400;
+  const cell = Math.max(2, Math.max(x1 - x0, z1 - z0) / 2048), W = Math.ceil((x1 - x0) / cell), H = Math.ceil((z1 - z0) / cell);
+  const E = new Float32Array(W * H);
+  for (const l of L) {
+    const c0 = Math.max(0, Math.floor((l.x - l.reach - x0) / cell)), c1 = Math.min(W - 1, Math.ceil((l.x + l.reach - x0) / cell));
+    const r0 = Math.max(0, Math.floor((l.z - l.reach - z0) / cell)), r1 = Math.min(H - 1, Math.ceil((l.z + l.reach - z0) / cell));
+    const h2 = l.h * l.h, k = l.power * l.h;
+    for (let r = r0; r <= r1; r++) {
+      const dz = z0 + (r + 0.5) * cell - l.z;
+      for (let c = c0; c <= c1; c++) {
+        const dx = x0 + (c + 0.5) * cell - l.x, d2 = dx * dx + dz * dz, d = Math.sqrt(d2);
+        if (d > l.reach) continue;
+        const rr = d2 + h2;
+        let e = k / (rr * Math.sqrt(rr)) * (1 - floodSmooth(0.7, 1, d / l.reach));      // (faded out before its count ends: nothing jumps there)
+        if (l.aimed) e *= 0.12 + 0.88 * floodSmooth(-0.35, 0.55, d ? (dx * l.ax + dz * l.az) / d : 1);
+        E[r * W + c] += e;
+      }
+    }
+  }
+  const along = K.centre.map(p => E[Math.floor((p[2] - z0) / cell) * W + Math.floor((p[0] - x0) / cell)]).sort((a, b) => a - b);
+  const mid = along[along.length >> 1] || 1, NIGHT = 0.045;           // what the middle of the road gets, on the whole; and the starlight and the sky's glow, where no lamp reaches
+  const data = new Uint8Array(W * H);
+  for (let i = 0; i < W * H; i++) {       // (darker than the road falls off nearly as the light does; brighter, only half as fast: a mast's pool, not a spotlight's)
+    const f = E[i] / mid, g = f < 1 ? Math.pow(f, 0.9) : Math.min(1.9, 1 + (f - 1) * 0.5);
+    data[i] = Math.min(255, Math.round((NIGHT + (1 - NIGHT) * g) / 2 * 255));
+  }
+  const t = new THREE.DataTexture(data, W, H, THREE.RedFormat, THREE.UnsignedByteType);
+  t.magFilter = t.minFilter = THREE.LinearFilter; t.wrapS = t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true;
+  FLOOD.uniforms.floodMap.value = t;
+  FLOOD.uniforms.floodBox.value.set(x0, z0, 1 / (W * cell), 1 / (H * cell));
+  FLOOD.uniforms.floodOn.value = TOY.on ? 0 : 1;
+}
+function floodPatch(root) {               // every lit material in it has its light multiplied by the floodlights' where it stands (models that come later are caught by the frame loop)
+  if (!root || !FLOOD.uniforms.floodMap.value) return;
+  root.traverse(o => {
+    if (!o.material) return;
+    for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+      if (FLOOD.done.has(m) || !(m.isMeshStandardMaterial || m.isMeshLambertMaterial || m.isMeshPhongMaterial)) continue;
+      FLOOD.done.add(m);
+      const was = m.onBeforeCompile, own = Object.prototype.hasOwnProperty.call(m, "customProgramCacheKey") ? m.customProgramCacheKey : null;
+      m.onBeforeCompile = (sh, r) => {
+        was.call(m, sh, r);
+        Object.assign(sh.uniforms, FLOOD.uniforms);
+        sh.vertexShader = sh.vertexShader.replace("#include <common>", "#include <common>\nvarying vec2 vFlood;")
+          .replace("#include <worldpos_vertex>", "#include <worldpos_vertex>\n{ vec4 fw = vec4(transformed, 1.0);\n#ifdef USE_INSTANCING\nfw = instanceMatrix * fw;\n#endif\nvFlood = (modelMatrix * fw).xz; }");
+        // (and a picture painted to glow of itself, which much of the place was so it would show at night, is lit by
+        // the floodlights too: what glows as a lamp, a screen or a lit window glows without a picture, and is left be)
+        sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nuniform sampler2D floodMap; uniform vec4 floodBox; uniform float floodOn; varying vec2 vFlood;")
+          .replace("#include <emissivemap_fragment>", "#include <emissivemap_fragment>\nfloat floodFl = mix(1.0, 2.0 * texture2D(floodMap, (vFlood - floodBox.xy) * floodBox.zw).r, floodOn);\n#ifdef USE_EMISSIVEMAP\ntotalEmissiveRadiance *= floodFl;\n#endif")
+          .replace("#include <aomap_fragment>", "#include <aomap_fragment>\nreflectedLight.directDiffuse *= floodFl; reflectedLight.directSpecular *= floodFl; reflectedLight.indirectDiffuse *= floodFl; reflectedLight.indirectSpecular *= floodFl;");
+      };
+      m.customProgramCacheKey = () => (own ? own.call(m) : was.toString()) + "|flood";      // (a program a kind of material: its own change, if it had one, and this)
+      m.needsUpdate = true;
+    }
+  });
+}
 function surroundings(above) {
   // what the paintwork reflects: the night sky, two rows of floodlights, and the lit ground below
   const env = new THREE.Scene();
@@ -676,6 +1010,12 @@ function surroundings(above) {
   const lamp = new THREE.MeshBasicMaterial({ color: new THREE.Color(60, 55, 46) });
   for (const side of [-1, 1]) for (let i = -7; i <= 7; i++) {
     const m = new THREE.Mesh(new THREE.BoxGeometry(6, 2.4, 0.5), lamp); m.position.set(side * 70, 34, i * 34); m.lookAt(0, 0, i * 34); env.add(m);
+  }
+  // and the short lamps on the fences, low and close, a string of small lights along each side of the paintwork
+  // (turned with the followed car each frame, the rows run along its sides as the real ones do: the frame loop)
+  const post = new THREE.MeshBasicMaterial({ color: new THREE.Color(30, 28, 24) });
+  for (const side of [-1, 1]) for (let i = -12; i <= 12; i++) {
+    const m = new THREE.Mesh(new THREE.BoxGeometry(0.7, 0.4, 0.3), post); m.position.set(side * 17, 5, i * 10); m.lookAt(0, 1, i * 10); env.add(m);
   }
   const floor = new THREE.Mesh(new THREE.PlaneGeometry(600, 600), new THREE.MeshBasicMaterial({ color: new THREE.Color(0.10, 0.10, 0.11) }));
   floor.rotation.x = -Math.PI / 2; floor.position.y = -1; env.add(floor);
@@ -961,6 +1301,15 @@ function coverTexture(blurred) {
   }, { repeat: false });
 }
 let kit, shared;
+// The dark under one tyre (shared.contact), on the road below the wheel's middle: it hangs from what steers the
+// wheel, not from what spins it, so it turns with the steering. A little wider than the tyre, and about as long as
+// the stretch where the tyre is within a few centimetres of the road.
+function contactUnder(holder, r, wide) {
+  const m = new THREE.Mesh(shared.patch, shared.contact);
+  m.position.y = 0.016 - r; m.scale.set(wide * 1.45, 1, Math.max(0.45, r * 2.1)); m.renderOrder = 1;
+  holder.add(m);
+  return m;
+}
 function makeCar(c) {
   kit = kit || carKit();
   shared = shared || {
@@ -970,9 +1319,25 @@ function makeCar(c) {
     blur: new THREE.MeshStandardMaterial({ map: coverTexture(true), roughness: 0.4, metalness: 0.5, transparent: true, alphaTest: 0.5 }),
     stripes: {}, stripe(color) { return this.stripes[color] = this.stripes[color] || new THREE.MeshBasicMaterial({ color: new THREE.Color(color || "#444444").multiplyScalar(0.85), side: both }); },
     disc: new THREE.CircleGeometry(0.238, 24), band: new THREE.RingGeometry(0.256, 0.304, 32),
-    shadow: new THREE.MeshBasicMaterial({ map: tex(64, 128, (g, w, h) => {
-      g.clearRect(0, 0, w, h); g.shadowColor = "rgba(0,0,0,0.9)"; g.shadowBlur = 13; g.fillStyle = "rgba(0,0,0,0.62)"; g.fillRect(15, 17, w - 30, h - 34);
+    // The dark the car leaves on the road. It was one blurred box, and from behind its straight back edge showed
+    // and the road under the tyres was as bright as anywhere (Eric, 15 Oct 2026: "from behind the rear tires arent
+    // believely touching ... the back of the cars shadow is just a rectangle"). Now the whole car's dark has rounded
+    // ends and is deeper under the floor, which is a few centimetres off the road; and each tyre has its own dark
+    // where it meets the road (contact, laid under each wheel below). Each is only a blur: drawn off the picture
+    // with its shadow thrown onto it, which every browser does (a canvas filter, not every one). The picture's top
+    // is the car's back (the plane is laid flat with its top to the rear).
+    shadow: new THREE.MeshBasicMaterial({ map: tex(128, 256, (g, w, h) => {
+      g.clearRect(0, 0, w, h);
+      const soft = (x, y, ww, hh, r, blur, a) => { g.save(); g.shadowColor = `rgba(0,0,0,${a})`; g.shadowBlur = blur; g.shadowOffsetX = 4 * w; g.fillStyle = "#000"; g.beginPath(); g.roundRect(x - 4 * w, y, ww, hh, r); g.fill(); g.restore(); };
+      soft(w * 0.17, h * 0.11, w * 0.66, h * 0.78, w * 0.3, 24, 0.55);       // the whole car, its ends rounded
+      soft(w * 0.27, h * 0.25, w * 0.46, h * 0.5, w * 0.16, 14, 0.58);       // under the floor: deeper
     }, { repeat: false }), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -6, polygonOffsetUnits: -6 }),
+    contact: new THREE.MeshBasicMaterial({ map: tex(64, 64, (g, w, h) => {      // under one tyre: darkest where it touches, fading as the tyre curves up off the road
+      const q = g.createRadialGradient(w / 2, h / 2, 0, w / 2, h / 2, w / 2);
+      q.addColorStop(0, "rgba(0,0,0,0.86)"); q.addColorStop(0.32, "rgba(0,0,0,0.7)"); q.addColorStop(0.62, "rgba(0,0,0,0.26)"); q.addColorStop(1, "rgba(0,0,0,0)");
+      g.clearRect(0, 0, w, h); g.fillStyle = q; g.fillRect(0, 0, w, h);
+    }, { repeat: false }), transparent: true, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -7, polygonOffsetUnits: -7 }),
+    patch: new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2),
   };
   const car = new THREE.Group(), body = new THREE.Group();        // the car stands on its wheels; the body rides on springs inside it
   car.add(body);
@@ -1001,6 +1366,7 @@ function makeCar(c) {
     const inner = new THREE.Mesh(shared.disc, shared.carbon); inner.rotation.y = -out * Math.PI / 2; inner.position.x = -out * (w / 2 - 0.02);
     const bands = [1, -1].map(face => { const m = new THREE.Mesh(shared.band, shared.stripe(null)); m.rotation.y = face * out * Math.PI / 2; m.position.x = face * out * (w / 2 + 0.002); return m; });
     spin.add(tyre, cover, inner, ...bands); hub.add(spin); car.add(hub);
+    contactUnder(hub, TYRE_R, w);
     wheels.push({ hub, spin, front: isFront, cover, bands });
   }
   const blob = new THREE.Mesh(new THREE.PlaneGeometry(2.7, 6.3).rotateX(-Math.PI / 2), shared.shadow); blob.position.y = 0.012; blob.renderOrder = 1; car.add(blob);
@@ -1041,7 +1407,7 @@ function pose(i, t) {
   const jump = Math.abs(x1 - x0) + Math.abs(z1 - z0) > 600, b = jump ? 0 : a;      // a teleport (to the grid, to the garage) is not a drive
   return { x: lerp(x0, x1, b) / 10, y: lerp(C.y[i][k], C.y[i][k + 1], b) / 10 - RIDE, z: lerp(z0, z1, b) / 10,
            yaw: lerpAngle(C.yaw[i][k] / 1e4, C.yaw[i][k + 1] / 1e4, b), pitch: lerp(C.pitch[i][k], C.pitch[i][k + 1], b) / 1e4,
-           roll: lerp(C.roll[i][k], C.roll[i][k + 1], b) / 1e4, speed: lerp(C.speed[i][k], C.speed[i][k + 1], b),
+           roll: lerp(C.roll[i][k], C.roll[i][k + 1], b) / 1e4, speed: t > (S.liveEnd ?? Infinity) ? 0 : lerp(C.speed[i][k], C.speed[i][k + 1], b),      // (past the end of the record, a car's last speed is not a speed: it stands still)
            steer: lerp(C.steer[i][k], C.steer[i][k + 1], b) / 100, brake: C.brake[i][k] / 100 };
 }
 
@@ -1138,14 +1504,35 @@ function place(car, p, t) {
       const lx = WHEEL_AT[w][0], lz = WHEEL_AT[w][1] - 0.3;
       puff(p.x + lz * sn + lx * cs, contact[w] + 0.25, p.z + lz * cs - lx * sn, sn * v * 0.12 + (Math.random() - 0.5) * 2, 0.8 + Math.random() * 1.6, cs * v * 0.12 + (Math.random() - 0.5) * 2);
     }
+    // smoke: tyres sliding, locking or spinning, where the data has them doing it (the page's slideOf): a slide
+    // smokes the rear tyres most, a lock the fronts, a spin the rears. Left behind in the air where the tyre was,
+    // dragged a little way after the car the way it is really going (which in a slide is not where it points)
+    const g = S.slideOf ? S.slideOf(u.i, t) : null;
+    if (g && u.wx !== undefined && camera.position.distanceToSquared(car.position) < FX.smokeNear * FX.smokeNear) {
+      const gx = (p.x - u.wx) / dt, gz = (p.z - u.wz) / dt;
+      for (let w = 0; w < 4; w++) {
+        const amt = w < 2 ? Math.max(g.lock, g.slide * 0.45) : Math.max(g.spin, g.slide);
+        if (amt < 0.02) continue;
+        for (let q = Math.floor(dt * amt * (FX.smokeRate + FX.smokeSpacing * v) + Math.random()); q > 0; q--) {
+          const lx = WHEEL_AT[w][0] + (Math.random() - 0.5) * 0.3, lz = WHEEL_AT[w][1] - 0.15 - Math.random() * 0.3, drag = 0.15 + Math.random() * 0.25, out = (Math.random() - 0.5) * 2.4;
+          smokePuff(p.x + lz * sn + lx * cs, contact[w] + 0.2, p.z + lz * cs - lx * sn, gx * drag + cs * out, 0.5 + Math.random() * 0.9, gz * drag - sn * out, Math.sqrt(amt));
+        }
+      }
+    }
   }
+  u.wx = p.x; u.wz = p.z;
   sus.ground = on.y;
   u.body.position.y = SPRING.ride + sus.y - on.y;
   u.body.rotation.set(dive, 0, lean);
 }
 // Sparks are short bright streaks that fly, fall and die in under half a second. Dust is soft puffs that swell and
 // fade. Both live in fixed pools (the oldest is reused) and move on replay time, so a paused replay holds them still.
-const FX = { sparks: 420, dust: 150, bits: 64, bitLife: 14, sparkSpeed: 292, sparkDip: 0.0068, sparkKerb: 0.013, sparkRate: 300, dustRate: 26 };
+// Tyre smoke is puffs too, ragged, each turned its own way and turning, swelling fast and slow to go, laid down by
+// the metre so that a car sliding at speed leaves a cloud and not a row of balls, and lit by the floodlights where it
+// hangs (FLOOD's map). Right at the camera it thins away: a chase camera is not left looking through a sheet of it.
+const FX = { sparks: 420, dust: 150, bits: 64, bitLife: 14, sparkSpeed: 292, sparkDip: 0.0068, sparkKerb: 0.013, sparkRate: 300, dustRate: 26,
+             smoke: 1600, smokeRate: 10, smokeSpacing: 2, smokeNear: 220, smokeThick: 0.2 };
+      // (puffs from a tyre sliding all it can: a second, standing still, and a metre, on the move; metres from the camera past which none is made; how thick a puff is at its thickest)
 let fx = null;
 const bitM = new THREE.Matrix4(), bitQ = new THREE.Quaternion(), bitV = new THREE.Vector3(), bitP = new THREE.Vector3(), bitS = new THREE.Vector3();
 function effects() {
@@ -1162,13 +1549,41 @@ function effects() {
     vertexShader: "attribute float size; attribute float fade; uniform float scale; varying float vFade; void main(){ vFade = fade; vec4 mv = modelViewMatrix * vec4(position, 1.0); gl_PointSize = size * scale / max(0.5, -mv.z); gl_Position = projectionMatrix * mv; }",
     fragmentShader: "uniform vec3 tone; varying float vFade; void main(){ float d = length(gl_PointCoord - 0.5) * 2.0; float a = (1.0 - smoothstep(0.15, 1.0, d)) * vFade; if (a < 0.004) discard; gl_FragColor = vec4(tone, a); }" }));
   cloud.frustumCulled = false;
+  const mg = new THREE.BufferGeometry();
+  mg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(FX.smoke * 3), 3));
+  for (const name of ["size", "fade", "turn"]) mg.setAttribute(name, new THREE.BufferAttribute(new Float32Array(FX.smoke), 1));
+  const puffTex = tex(128, 128, (g, w, h) => {      // a puff: soft lumps, thicker in the middle, nothing at its edge whichever way it is turned
+    const r = seeded(29);
+    g.clearRect(0, 0, w, h);
+    for (let k = 0; k < 26; k++) {
+      const a = r() * TAU, d = Math.pow(r(), 1.4) * w * 0.22, x = w / 2 + Math.cos(a) * d, y = h / 2 + Math.sin(a) * d, rad = w * (0.1 + r() * 0.17);
+      const q = g.createRadialGradient(x, y, 0, x, y, rad);
+      q.addColorStop(0, `rgba(255,255,255,${(0.16 + r() * 0.16).toFixed(3)})`); q.addColorStop(1, "rgba(255,255,255,0)");
+      g.fillStyle = q; g.fillRect(0, 0, w, h);
+    }
+    g.globalCompositeOperation = "destination-in";
+    const e = g.createRadialGradient(w / 2, h / 2, w * 0.2, w / 2, h / 2, w / 2);
+    e.addColorStop(0, "rgba(0,0,0,1)"); e.addColorStop(1, "rgba(0,0,0,0)");
+    g.fillStyle = e; g.fillRect(0, 0, w, h);
+  }, { repeat: false, srgb: false });
+  const smoke = new THREE.Points(mg, new THREE.ShaderMaterial({ transparent: true, depthWrite: false,
+    uniforms: { scale: { value: 500 }, most: { value: 500 }, map: { value: puffTex }, tone: { value: new THREE.Color(0.6, 0.6, 0.62) }, floodMap: FLOOD.uniforms.floodMap, floodBox: FLOOD.uniforms.floodBox, floodOn: FLOOD.uniforms.floodOn },
+    vertexShader: "attribute float size; attribute float fade; attribute float turn; uniform float scale; uniform float most; uniform sampler2D floodMap; uniform vec4 floodBox; uniform float floodOn; varying float vFade; varying float vLit; varying float vTurn;"
+      + " void main(){ vec4 mv = modelViewMatrix * vec4(position, 1.0); vFade = fade * smoothstep(1.2, 5.0, -mv.z); vTurn = turn;"
+      + " vLit = mix(1.0, 2.0 * texture2D(floodMap, (position.xz - floodBox.xy) * floodBox.zw).r, floodOn);"
+      + " gl_PointSize = min(size * scale / max(0.5, -mv.z), most); gl_Position = projectionMatrix * mv; }",
+    fragmentShader: "uniform sampler2D map; uniform vec3 tone; varying float vFade; varying float vLit; varying float vTurn;"
+      + " void main(){ vec2 q = gl_PointCoord - 0.5; float c = cos(vTurn), s = sin(vTurn); q = vec2(c * q.x - s * q.y, s * q.x + c * q.y) + 0.5;"
+      + " float a = texture2D(map, q).a * vFade; if (a < 0.003) discard; gl_FragColor = vec4(tone * vLit, a); }" }));
+  smoke.frustumCulled = false;
   // pieces of broken wing: they fly, tumble, land and lie on the road a while
   const shards = new THREE.InstancedMesh(new THREE.BoxGeometry(0.28, 0.018, 0.14), new THREE.MeshStandardMaterial({ roughness: 0.42, metalness: 0.25 }), FX.bits);
   shards.instanceMatrix.setUsage(THREE.DynamicDrawUsage); shards.frustumCulled = false; shards.castShadow = true;
   const nowhere = new THREE.Matrix4().makeScale(0, 0, 0);
   for (let i = 0; i < FX.bits; i++) { shards.setMatrixAt(i, nowhere); shards.setColorAt(i, new THREE.Color(0x101010)); }
-  scene.add(streaks, cloud, shards);
-  fx = { streaks, cloud, shards, at: null, nextSpark: 0, nextPuff: 0, nextBit: 0,
+  scene.add(streaks, cloud, smoke, shards);
+  fx = { streaks, cloud, smoke, shards, at: null, nextSpark: 0, nextPuff: 0, nextBit: 0, nextSmoke: 0,
+         mv: new Float32Array(FX.smoke * 3), ml: new Float32Array(FX.smoke), ms: new Float32Array(FX.smoke), mk: new Float32Array(FX.smoke), mw: new Float32Array(FX.smoke),
          bp: new Float32Array(FX.bits * 3), bv: new Float32Array(FX.bits * 3), bx: new Float32Array(FX.bits * 3), ba: new Float32Array(FX.bits), bw: new Float32Array(FX.bits),
          bl: new Float32Array(FX.bits), bf: new Float32Array(FX.bits), bs: new Float32Array(FX.bits),
          sp: new Float32Array(FX.sparks * 3), sv: new Float32Array(FX.sparks * 3), sl: new Float32Array(FX.sparks), ss: new Float32Array(FX.sparks), sf: new Float32Array(FX.sparks),
@@ -1194,10 +1609,15 @@ function puff(x, y, z, vx, vy, vz) {
   const i = fx.nextPuff; fx.nextPuff = (i + 1) % FX.dust;
   fx.cloud.geometry.attributes.position.array.set([x, y, z], i * 3); fx.dv.set([vx, vy, vz], i * 3); fx.dl[i] = fx.ds[i] = 1.0 + Math.random() * 0.9;
 }
+function smokePuff(x, y, z, vx, vy, vz, k) {      // k: how thick, 0 to 1
+  const i = fx.nextSmoke; fx.nextSmoke = (i + 1) % FX.smoke;
+  fx.smoke.geometry.attributes.position.array.set([x, y, z], i * 3); fx.mv.set([vx, vy, vz], i * 3); fx.ml[i] = fx.ms[i] = 2.2 + Math.random() * 1.6; fx.mk[i] = k;
+  fx.smoke.geometry.attributes.turn.array[i] = Math.random() * TAU; fx.mw[i] = (Math.random() - 0.5) * 1.4;
+}
 function stepEffects(t) {
   let dt = fx.at === null ? 0 : t - fx.at;
   fx.at = t;
-  if (dt < 0 || dt > 0.25) { fx.sl.fill(0); fx.dl.fill(0); fx.bl.fill(0); dt = 0; }       // a seek: clear the air, and the road
+  if (dt < 0 || dt > 0.25) { fx.sl.fill(0); fx.dl.fill(0); fx.ml.fill(0); fx.bl.fill(0); dt = 0; }       // a seek: clear the air, and the road
   const sp = fx.sp, sv = fx.sv, pos = fx.streaks.geometry.attributes.position.array, col = fx.streaks.geometry.attributes.color.array;
   for (let i = 0; i < FX.sparks; i++) {
     const a = i * 3, b = i * 6;
@@ -1225,6 +1645,17 @@ function stepEffects(t) {
     size[i] = 0.9 + (1 - f) * 3.4; fade[i] = 0.42 * f * Math.min(1, (1 - f) * 8);               // swelling as it thins
   }
   for (const name of ["position", "size", "fade"]) fx.cloud.geometry.attributes[name].needsUpdate = true;
+  const mp = fx.smoke.geometry.attributes.position.array, ms = fx.smoke.geometry.attributes.size.array, mf = fx.smoke.geometry.attributes.fade.array, mt = fx.smoke.geometry.attributes.turn.array;
+  for (let i = 0; i < FX.smoke; i++) {
+    if (fx.ml[i] <= 0) { mf[i] = 0; continue; }
+    fx.ml[i] -= dt;
+    const a = i * 3, f = Math.max(0, fx.ml[i] / fx.ms[i]), hold = Math.max(0, 1 - 2.4 * dt);
+    fx.mv[a] *= hold; fx.mv[a + 2] *= hold; fx.mv[a + 1] = fx.mv[a + 1] * hold + 0.5 * (1 - hold);       // slowed by the air, and drifting up as warm air does
+    mp[a] += fx.mv[a] * dt; mp[a + 1] += fx.mv[a + 1] * dt; mp[a + 2] += fx.mv[a + 2] * dt;
+    mt[i] += fx.mw[i] * dt;
+    ms[i] = 0.9 + 5.6 * Math.pow(1 - f, 0.55); mf[i] = FX.smokeThick * fx.mk[i] * f * Math.min(1, (1 - f) * 12);      // swelling fast, then thinning as it spreads
+  }
+  for (const name of ["position", "size", "fade", "turn"]) fx.smoke.geometry.attributes[name].needsUpdate = true;
   for (let i = 0; i < FX.bits; i++) {
     const a = i * 3;
     if (fx.bl[i] <= 0) { if (fx.bl[i] > -1) { fx.shards.setMatrixAt(i, bitM.makeScale(0, 0, 0)); fx.bl[i] = -2; } continue; }
@@ -1242,7 +1673,8 @@ function stepEffects(t) {
     fx.shards.setMatrixAt(i, bitM.compose(bitP.set(fx.bp[a], fx.bp[a + 1], fx.bp[a + 2]), bitQ, bitS.set(size, size, size)));
   }
   fx.shards.instanceMatrix.needsUpdate = true;
-  fx.cloud.material.uniforms.scale.value = renderer.domElement.height / (2 * Math.tan(camera.fov * Math.PI / 360));
+  fx.cloud.material.uniforms.scale.value = fx.smoke.material.uniforms.scale.value = renderer.domElement.height / (2 * Math.tan(camera.fov * Math.PI / 360));
+  fx.smoke.material.uniforms.most.value = renderer.domElement.height * 0.7;      // (the most of the picture one puff may cover)
 }
 function calibrate() {                // how the game's cars sit when running straight at a steady speed: taken off, so the body rests level
   const r = seeded(3), pitches = [], rolls = [], probe = { hint: null };
@@ -1325,6 +1757,30 @@ function directed(t) {
   if (seg && seg.hold) return "heli";
   return SHOTS[((Math.floor((t - (seg ? seg.from : 0)) / 9) % SHOTS.length) + SHOTS.length) % SHOTS.length];
 }
+// THE GRID PASS. Eric, 23 Oct 2026, of the reel's opening: "those first 15 seconds make it like a drone shot passing
+// along the starting grid passing each car at a low angle then when we start driving go back to commentary camera".
+// A segment with `opening` (seconds) is filmed so for its first that many: the camera a metre off the road, down the
+// middle of the grid's two columns, gliding from in front of the pole car to behind the last one, looking back down
+// the grid at each car as it comes and swaying a little from side to side, so the cars on either hand slide past.
+function gridAim(car, p, t, told) {
+  const seg = told && told.seg, secs = (seg && seg.opening) || 15, from = seg ? seg.from : t;
+  const k = clamp((t - from) / secs, 0, 1), ease = k * k * (3 - 2 * k);
+  const dx = Math.sin(p.yaw), dz = Math.cos(p.yaw), lx = dz, lz = -dx;          // the way the grid faces, and across it
+  const near = cars.filter(c => c.visible && Math.abs((c.position.x - p.x) * lx + (c.position.z - p.z) * lz) < 15 && Math.abs((c.position.x - p.x) * dx + (c.position.z - p.z) * dz) < 400);
+  let front = -1e9, back = 1e9, side = 0;
+  for (const c of near) {
+    const a = c.position.x * dx + c.position.z * dz;
+    front = Math.max(front, a); back = Math.min(back, a); side += c.position.x * lx + c.position.z * lz;
+  }
+  side /= Math.max(1, near.length);
+  // (it ends beside the last car: past it, it looked down an empty straight)
+  const along = lerp(front + 14, back + 3, ease), sway = Math.sin(k * Math.PI * 3) * 1.1;
+  const x = dx * along + lx * (side + sway), z = dz * along + lz * (side + sway), g = groundAt(x, z, null);
+  camera.position.set(x, g.y + 0.85, z);
+  camera.up.set(0, 1, 0);
+  camera.lookAt(x - dx * 12 + lx * sway * 0.6, g.y + 0.55, z - dz * 12 + lz * sway * 0.6);
+  return 50;
+}
 function aim(car, p, dt, t) {
   const told = mode === "story" ? S.story : null, other = told && told.shot === "duo" ? cars.find(c => c.visible && c.userData.i === told.partner) : null;
   let shot = told ? (told.shot === "duo" && !other ? "chase" : told.shot) : mode === "auto" || mode === "story" ? directed(t) : mode;
@@ -1340,7 +1796,7 @@ function aim(car, p, dt, t) {
   let fov = 55;
   if (follow.yaw === null || follow.cut) follow.yaw = p.yaw;
   follow.yaw = lerpAngle(follow.yaw, p.yaw, 1 - Math.exp(-dt / (shot === "orbit" ? 0.45 : 0.16)));
-  if (shot !== "tv") mastsOutOf(-1);
+  if (shot !== "tv") { mastsOutOf(-1); towersOutOf(-1); }
   if (shot === "pod") {
     const body = car.userData.body;
     car.updateMatrixWorld(true);
@@ -1351,11 +1807,13 @@ function aim(car, p, dt, t) {
     fov = toyAim(car, p, dt);             // the model on a table (replay3d_toy.js)
   } else if (shot === "drone") {
     fov = droneAim(car, p, t);            // (replay3d_lens.js)
+  } else if (shot === "grid") {
+    fov = gridAim(car, p, t, told);
   } else if (shot === "tv") {
     follow.k = sectionOf(p.x, p.z, follow.cut ? null : follow.k);
     const i = stationFor(follow.k), st = STATIONS[i], cut = follow.cut || follow.station !== i || !follow.look;
     follow.station = i;
-    mastsOutOf(i);
+    mastsOutOf(i); towersOutOf(i);
     v1.set(p.x, py + 0.55, p.z);
     const want = clamp(2 * Math.atan((told && told.tight ? 7 : 12) / st.pos.distanceTo(v1)) * 180 / Math.PI, told && told.tight ? 2.8 : 4.5, 46);      // (closer in on a moment the hosts are calling)
     if (cut) { follow.look = (follow.look || new THREE.Vector3()).copy(v1); follow.zoom = want; follow.fresh = true; }
@@ -1521,8 +1979,14 @@ function init() {
   Object.assign(sun.shadow.camera, { left: -55, right: 55, top: 55, bottom: -55, near: 10, far: 420 });
   scene.add(sun, sun.target);
   fillLight = new THREE.DirectionalLight(0xdfe8ff, 2.3);   // and those down the other
-  fillLight.position.set(-70, 110, -50); scene.add(fillLight);
-  scene.add(buildCircuit());
+  fillLight.position.set(-70, 110, -50); scene.add(fillLight, fillLight.target);
+  // Which throw shadows too, lighter ones (Eric, 15 Oct 2026, of a car with one shadow, as if under one sun: a car
+  // under floodlights has one from each side). Kept round the car being followed as the first's is (the frame loop).
+  fillLight.castShadow = quality > 1; fillLight.shadow.mapSize.set(2048, 2048); fillLight.shadow.bias = -0.0003; fillLight.shadow.normalBias = 0.04;
+  fillLight.shadow.intensity = 0.65;
+  Object.assign(fillLight.shadow.camera, { left: -55, right: 55, top: 55, bottom: -55, near: 10, far: 420 });
+  scene.add(circuitRoot = buildCircuit());
+  floodBake(); floodPatch(circuitRoot);                    // the floodlights' light on the ground (FLOOD)
   // The masts nearest the car being followed also shine for real (relight()): the rest are only bright to look at.
   for (let i = 0; i < LAMPS; i++) { const lamp = new THREE.SpotLight(0xfff0d6, 0, 0, 1.08, 0.8, 2); scene.add(lamp, lamp.target); lamps.push(lamp); }
   order = new Uint16Array(MASTS.length); reach = new Float32Array(MASTS.length);
@@ -1534,7 +1998,9 @@ function init() {
   composer = new EffectComposer(renderer, target);
   composer.addPass(new RenderPass(scene, camera));
   composer.addPass(lensInit());
-  bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.42, 0.55, 1.5);
+  // (the glow's reach, 0.55 until 15 Oct 2026, is tighter now, with the lamps' own glows: the threshold stays at 1.5,
+  // which the start lights' red is made to clear)
+  bloom = new UnrealBloomPass(new THREE.Vector2(512, 512), 0.4, 0.32, 1.5);
   composer.addPass(bloom);
   composer.addPass(new OutputPass());
   finish = new ShaderPass(Finish);
@@ -1591,7 +2057,14 @@ function render(t, dt) {
       if (tyre !== u.tyre) for (const band of w.bands) band.material = shared.stripe(tyre);
     }
     u.tyre = tyre;
-    u.light.color.setRGB(0.22 + p.brake * 7, 0.015, 0.015);
+    // Its lights: the page says when they are lit (lightsOf in replay_template.html: no brake light, which a Formula 1
+    // car has none of, but its warnings and its battery's signals). Unlit, a dark red lens; lit, far past white, so
+    // that the glow pass gives it the shine a real one has at night. (u.ring: the ring of LEDs laid over an adopted
+    // car's lamp, replay3d_models.js.)
+    const L = S.lights ? S.lights(i, t) : null, on = L ? L.rear : 0, amber = L ? L.amber : 0;
+    u.light.color.setRGB(0.07 + on * 16, 0.008 + on * 1.1, 0.008 + on * 0.34);
+    if (u.ring) u.ring.color.copy(u.light.color);
+    if (u.amber) u.amber.color.setRGB(0.05 + amber * 12, 0.025 + amber * 5.2, 0.002 + amber * 0.25);
     const hurt = damageAt(i, t);
     if (hurt !== u.hurt) {              // something has just broken (or been mended): bits fly if we watched it happen
       const was = u.hurt || [0, 0, 0, 0];
@@ -1613,13 +2086,27 @@ function render(t, dt) {
       camera.up.set(0, 1, 0); camera.lookAt(v1.copy(camera.position).add(night.at(az, alt)));
       if (fov) { camera.fov = fov; camera.updateProjectionMatrix(); }
     }
+    if (api.debug.from) {               // for checking the venue against photographs: [x, y, z, look x, look y, look z, field of view]
+      const f = api.debug.from;
+      camera.position.set(f[0], f[1], f[2]); camera.up.set(0, 1, 0); camera.lookAt(f[3], f[4], f[5]);
+      camera.fov = f[6]; camera.updateProjectionMatrix();
+    }
     if (TOY.on) toyLight();
     else {
-      relight(focusPose.x, focusPose.z);
+      if (DAY.on) for (const lamp of lamps) lamp.intensity = 0; else relight(focusPose.x, focusPose.z);
       sun.target.position.copy(focusCar.position);
-      sun.position.set(focusPose.x + 75, focusCar.position.y + 150, focusPose.z + 55);
+      // (both from 45 degrees up or so, as a mast 27 m tall a few dozen metres off is: they were 55 to 60, and the two
+      // shadows then lay under the car, one on the other. 75, 150, 55 and -70, 110, -50 until 15 Oct 2026)
+      if (DAY.on) sun.position.copy(focusCar.position).addScaledVector(DAY.dir, 160);      // (by day: the sun, where the sky has it)
+      else sun.position.set(focusPose.x + 85, focusCar.position.y + 115, focusPose.z + 62);
+      fillLight.target.position.copy(focusCar.position);  // (the other side's, from where it always came: kept round the car for its shadows)
+      fillLight.position.set(focusPose.x - 82, focusCar.position.y + 95, focusPose.z - 58);
+      // what the paint reflects turned with the car, so its two rows of lamps run along its sides, as the masts do
+      envAhead.set(0, 0, 1).applyQuaternion(focusCar.quaternion);
+      scene.environmentRotation.y = DAY.on ? 0 : Math.atan2(envAhead.x, envAhead.z);      // (by day the sky is the sky: it does not turn with the car)
     }
   }
+  if (++FLOOD.tick % 30 === 0) floodPatch(circuitRoot);   // (a model of the place that has come since: its materials too)
   toyStep();
   stepEffects(t);
   const lens = Math.tan(camera.fov * Math.PI / 360);
@@ -1631,7 +2118,9 @@ function render(t, dt) {
     tag.scale.set(2.86 * s / big, s / big, 1); tag.position.y = 1.35 + s * 0.75 / big;
   }
   const on = lightsShowing(t);
-  startLights.forEach((m, i) => m.color.setRGB(i < on ? 9 : 0.1, i < on ? 0.25 : 0.02, i < on ? 0.15 : 0.02));
+  // (lit: red far past white, which is what makes them glow; and the picture's tone mapping, which turns so bright a
+  // red to a pale peach by letting it into green and blue, is given a little less than none of those, so they stay red)
+  startLights.forEach((m, i) => m.color.setRGB(i < on ? 12 : 0.1, i < on ? -0.8 : 0.02, i < on ? -0.4 : 0.02));
   carsStep(t);                          // whatever the field is driving today (replay3d_cars.js)
   lensStep(t, Math.max(0.001, dt), focusCar);      // the heat over the exhausts, what a long lens leaves soft (replay3d_lens.js)
   mirrorsStep(focusCar);                // what is behind the car being followed, in its mirrors (replay3d_mirrors.js)
@@ -1652,6 +2141,7 @@ const api = window.Stage3D = {
   filmGrain: 0,                       // how much of the picture's grain a film keeps (see render)
   render,
   setCamera(m) { mode = m; follow.cut = follow.fresh = true; document.dispatchEvent(new CustomEvent("stage3d-camera", { detail: m })); },
+  cut() { follow.cut = follow.fresh = true; },      // the next frame is a new shot, not the camera gliding to it (the page's recap at the end: a hard cut to each moment)
   get camera() { return mode; },
   get shot() { return follow.shot; },
   ear() {                             // where the camera is and which way is its right: what the engines are heard from (the page's engineStep)
@@ -1665,9 +2155,9 @@ const api = window.Stage3D = {
   get quality() { return quality; },
   set quality(q) {
     quality = clamp(q | 0, 0, 2);
-    if (ready) { bloom.enabled = quality > 1 && !TOY.on; renderer.shadowMap.enabled = quality > 0; sun.castShadow = quality > 0; resize(); }
+    if (ready) { bloom.enabled = quality > 1 && !TOY.on; renderer.shadowMap.enabled = quality > 0; sun.castShadow = quality > 0; fillLight.castShadow = quality > 1 && !TOY.on; resize(); }
   },
-  debug: { look: null, K, WALL, bend, lane, STATIONS, MASTS, groundAt, ground, verge, stand, pose, damageAt, wreck, LOOKS, TEAM_OF, get scene() { return scene; }, get renderer() { return renderer; }, get masts() { return mastSet; }, get cars() { return cars; }, get view() { return camera; } },
+  debug: { look: null, K, WALL, bend, lane, STATIONS, MASTS, get drapedTries() { return drapedTries; }, groundAt, ground, verge, stand, pose, damageAt, wreck, LOOKS, TEAM_OF, get scene() { return scene; }, get renderer() { return renderer; }, get masts() { return mastSet; }, get cars() { return cars; }, get view() { return camera; }, FLOOD, get circuit() { return circuitRoot; } },
 };
 
 /* THE VENUE. track3d.py rebuilds the road from where the cars went, and replay3d.js dresses any circuit the same way:
@@ -1920,7 +2410,7 @@ function venuePits(lay, P) {
   vPitBack = P.front + pit.deep;
   const up = h => k => P.y0(k) + h, u0 = P.first * BIN - P.bay / 2;
   const white = vMat("white"), glass = vMat("glass"), led = vMat("led", pit.led);
-  lay(strip([k => [s * (P.front - 0.4), 0, P.y0(k) + 0.01], k => [B + s * 96, 0, P.y0(k) + 0.01]], { from: a - 26, count: count + 52, tile: 9 }), vMat("apron"));      // the paddock, paved
+  lay(strip([k => [s * (P.front - 0.4), 0, P.y0(k) + 0.01], k => [B + s * 96, 0, P.y0(k) + 0.01]], { from: a - 26, count: count + 52, tile: 9 }), vMat("apron")).userData.ground = true;      // the paddock, paved (ground: see groundTop)
   const whole = lay, drawn = [];                              // (the building as it is drawn here is kept track of: it goes when the model of it comes)
   lay = Object.assign((g, m, o) => { const mesh = whole(g, m, o); drawn.push(mesh); return mesh; }, { add: thing => { drawn.push(thing); return whole.add(thing); } });
   venuePitModel(whole, P, drawn);
@@ -1942,8 +2432,8 @@ function venuePits(lay, P) {
   lay = whole;
   // four screens along its roof, for the grandstand opposite
   for (let i = 0; i < 4; i++) vScreen(lay, pit.from + (pit.to - pit.from) * (i + 0.5) / 4, F + s * 9, P.y0(vSec(pit.from)) + h3 + 0.4, 15, 6.4, -s);
-  for (const b of V.paddock || []) venueBlock(lay, b, P.y0(vSec(b.from)));
-  for (const t of V.tents || []) venueTent(lay, t, P.y0(vSec(t.from)));
+  for (const b of V.paddock || []) venueBlock(lay, b, P.y0(vSec(b.from)), P.y0(vSec(b.to)));
+  for (const t of V.tents || []) venueTent(lay, t, P.y0(vSec(t.from)), P.y0(vSec(t.to)));
 }
 /* THE PIT BUILDING AS A MODEL, where this PC has one (venues\local\pit_shell.glb and its kits: venues\from_blend.py
    makes them of a building built in Blender, the first of them the one GPT Astra built for Eric: 402 m, fifty
@@ -1953,7 +2443,9 @@ function venuePits(lay, P) {
    or a box glows a little of its own colour instead: a lit room seen from outside at night. */
 function venuePitModel(lay, P, drawn) {
   const pit = V.pit, s = P.s, k = vSec((pit.from + pit.to) / 2), p = at(k, s * P.front), y0 = P.y0(vSec(pit.from)), y1 = P.y0(vSec(pit.to));
-  venueModel(lay, "pit", [p[0], (y0 + y1) / 2, p[2]], vAlong(k) + (s > 0 ? Math.PI : 0), drawn, Math.atan2(y1 - y0, pit.to - pit.from) * (s > 0 ? -1 : 1));
+  const at3 = [p[0], (y0 + y1) / 2, p[2]], turn = vAlong(k) + (s > 0 ? Math.PI : 0), lean = Math.atan2(y1 - y0, pit.to - pit.from) * (s > 0 ? -1 : 1);
+  venueModel(lay, "pit", at3, turn, drawn, lean);
+  venueModel(lay, "pit_roof", at3, turn, [], lean);      // what stands on its roof, in its frame (venues\make\pit_roof.py): rooflights, a walkway, cable trays, vents, plant rooms, dishes
 }
 /* ANYTHING BUILT IN BLENDER, STOOD IN ITS PLACE (venues\local\<name>_shell.glb: what there is one of, one mesh a
    material; and inside that file the names of its kits, each a thing built once, with every place it stands).
@@ -1976,21 +2468,55 @@ function vSelfLit(m, r, g, b) {
 function vLook(m) {
   if (m.userData.looked) return m;
   m.userData.looked = true;
-  if (/glazing/i.test(m.name)) { m.transparent = true; m.opacity = 0.16; m.depthWrite = false; m.color.set(0xbfe9e4); m.roughness = 0.06; m.metalness = 0.5; }
+  if (/glazing|^glass \|/i.test(m.name)) { m.transparent = true; m.opacity = 0.16; m.depthWrite = false; m.color.set(0xbfe9e4); m.roughness = 0.06; m.metalness = 0.5; }
   else if (/lit suite|^Suite \||^Person \|/i.test(m.name)) vSelfLit(m, 0.62, 0.5, 0.36);              // warm lamps indoors
   else if (/lit garage|^Workshop \||^Equipment \||^Car \|/i.test(m.name)) vSelfLit(m, 0.55, 0.58, 0.62);      // white work lights
   else if (/^People \|/i.test(m.name)) vSelfLit(m, 0.3, 0.3, 0.31);
   else if (/\| lit/i.test(m.name)) vSelfLit(m, 0.4, 0.4, 0.42);                                         // out of doors, under a roof's lamps and the circuit's
   return m;
 }
+// Everything plain in a model as one mesh, with its colours in the vertices: a strip of a stand's crowd came as a dozen
+// materials and was a dozen draw calls, for each of eight strips, for each stand (COTA: 7,000 calls and 12 frames a second).
+// What has a picture, is see-through or lights up stays apart.
+function vMerge(parts) {
+  const out = [], groups = new Map();
+  for (const p of parts) {
+    const m = vLook(p.material), g = p.geometry;
+    if (m.map || m.transparent || m.alphaTest || m.emissiveMap || m.emissive.getHex() || p.kind === "lamp") { out.push(p); continue; }
+    const key = [/^Person \|/i.test(m.name) ? "person" : /^People \|/i.test(m.name) ? "people" : /\| lit|lit suite|lit garage|^Suite \||^Workshop \||^Equipment \||^Car \|/i.test(m.name) ? m.name : "", Math.round(m.roughness * 4), m.metalness > 0.5 ? 1 : 0, m.side].join();
+    const n = g.attributes.position.count, tint = new Float32Array(n * 3), c = g.attributes.color, base = m.color;
+    for (let i = 0; i < n; i++) { tint[i * 3] = base.r * (c && m.vertexColors ? c.getX(i) : 1); tint[i * 3 + 1] = base.g * (c && m.vertexColors ? c.getY(i) : 1); tint[i * 3 + 2] = base.b * (c && m.vertexColors ? c.getZ(i) : 1); }
+    const flat = new THREE.BufferGeometry();
+    flat.setAttribute("position", g.attributes.position); flat.setAttribute("color", new THREE.BufferAttribute(tint, 3));
+    if (g.attributes.normal) flat.setAttribute("normal", g.attributes.normal); else flat.computeVertexNormals();
+    if (g.index) flat.setIndex(g.index);
+    if (!groups.has(key)) groups.set(key, { list: [], m, kind: p.kind, name: p.name, chain: p.chain });
+    groups.get(key).list.push(flat);
+  }
+  for (const { list, m, kind, name, chain } of groups.values()) {
+    const all = list.every(g => g.index), geometry = list.length > 1 ? mergeGeometries(all ? list : list.map(g => g.index ? g.toNonIndexed() : g), false) : list[0];
+    const material = new THREE.MeshStandardMaterial({ name: m.name, vertexColors: true, roughness: Math.round(m.roughness * 4) / 4, metalness: m.metalness > 0.5 ? 1 : 0, side: m.side });
+    out.push({ name, kind, chain, geometry, material: vLook(material) });
+  }
+  return out;
+}
 function venueModel(lay, name, p, turn, drawn = [], lean = 0) {       // (drawn: what was drawn in its place, put away when it comes)
   vModel(name + "_shell", (parts, about) => {
+    if (K.scatter) parts = vMerge(parts);
     const home = new THREE.Group();
-    home.position.set(p[0], p[1], p[2]); home.rotation.set(0, turn, lean, "YZX");
+    home.name = name; home.position.set(p[0], p[1], p[2]); home.rotation.set(0, turn, lean, "YZX");
     for (const part of parts) { const mesh = new THREE.Mesh(part.geometry, vLook(part.material)); mesh.castShadow = !part.material.transparent; mesh.receiveShadow = true; home.add(mesh); }
     lay.add(home);
     for (const old of drawn) old.visible = false;
-    for (const kit of (about && about.kits) || []) vModel(kit.file, kparts => vCopies(home, kparts, kit.places.map(([x, y, z, turn]) => [x, z, -y, turn, 1]), { cast: false, wear: (kind, part) => vLook(part.material) }));
+    for (const kit of (about && about.kits) || []) {
+      // The only cars here are the race's own. The pit building's maker stood a car of its own in each garage and
+      // three across the pit lane, for its picture; in the replay those were cars that never moved, three of them
+      // in the fast lane at right angles to it (Eric, 14 Oct 2026: "occasional ghost cars facing the wrong way on
+      // the track" as people came into, out of or through the pits). A car that retired is still where the game
+      // put it, in its garage.
+      if (/race car/i.test(kit.what || "")) continue;
+      vModel(kit.file, kparts => vCopies(home, K.scatter ? vMerge(kparts) : kparts, kit.places.map(([x, y, z, turn]) => [x, z, -y, turn, 1]), { cast: false, wear: (kind, part) => vLook(part.material) }));
+    }
   });
 }
 function vPosts(lay, list, wide, mat, cast = true) {      // upright posts: [x, the height of its middle, z, how tall]
@@ -2007,16 +2533,35 @@ function vScreen(lay, metres, off, y, wide, tall, facing) {      // a screen bes
   lay.add(m);
   const frame = new THREE.Mesh(new THREE.BoxGeometry(wide + 0.8, tall + 0.8, 0.5), vMat("dark"));
   frame.position.copy(m.position); frame.quaternion.copy(m.quaternion); frame.translateZ(-0.3); lay.add(frame);
+  vModel("big_screen_shell", parts => {      // its cabinet, the raking struts behind it and their ballast (venues\make\big_screen.py: made for a picture 15 x 6.4), in place of the black box
+    const back = new THREE.Group(), model = new THREE.Group();
+    back.position.copy(m.position); back.quaternion.copy(m.quaternion);
+    model.position.set(0, -tall / 2 - 0.4, -0.05); model.scale.set(wide / 15, tall / 6.4, 1);
+    for (const q of parts) { const mesh = new THREE.Mesh(q.geometry, vLook(q.material)); mesh.castShadow = true; mesh.receiveShadow = true; model.add(mesh); }
+    back.add(model); lay.add(back); frame.visible = false;
+  });
 }
-function venueBlock(lay, b, base) {      // a plain building beside the track: from, to, near, far, h, look
+/* THE PADDOCK'S BUILDINGS AS MODELS (venues\make\paddock.py: the villas in their fours, race control, the marquees),
+   where the venue names one ("model"): its front edge on the near line at the middle of its stretch, its back away
+   from the road, leaning with the ground as the pit building does (ya, yb: the ground at the stretch's two ends).
+   What is drawn here as a box goes when it comes: the lay to draw the box with is given back. */
+function vBeside(lay, b, ya, yb) {
+  if (!b.model) return lay;
+  const whole = lay, drawn = [], k = vSec((b.from + b.to) / 2), away = Math.sign(b.far - b.near) || 1, p = at(k, b.near);
+  venueModel(whole, b.model, [p[0], (ya + yb) / 2, p[2]], vAlong(k) + (away > 0 ? Math.PI : 0), drawn, Math.atan2(yb - ya, b.to - b.from) * (away > 0 ? -1 : 1));
+  return Object.assign((g, m, o) => { const mesh = whole(g, m, o); drawn.push(mesh); return mesh; }, { add: thing => { drawn.push(thing); return whole.add(thing); } });
+}
+function venueBlock(lay, b, base, end) {      // a plain building beside the track: from, to, near, far, h, look
   const [a, count] = vSpan(b.from, b.to), y0 = base ?? verge(a + (count >> 1), b.near), face = vMat(b.look || "windows");
+  lay = vBeside(lay, b, y0, end ?? y0);
   vFace(lay, a, count, b.near, y0, y0 + b.h, face, 16);
   vFace(lay, a, count, b.far, y0, y0 + b.h, face, 16, { flip: true });
   vSlab(lay, a, count, b.near, b.far, y0 + b.h - 0.3, y0 + b.h, vMat("white"));
   vEnds(lay, a, count, b.near, b.far, y0, y0 + b.h, vMat("grey"));
 }
-function venueTent(lay, t, base) {       // a marquee: low walls and a ridged roof
+function venueTent(lay, t, base, end) {       // a marquee: low walls and a ridged roof
   const [a, count] = vSpan(t.from, t.to), y0 = base ?? verge(a + (count >> 1), t.near), mid = (t.near + t.far) / 2, cloth = vMat("tent");
+  lay = vBeside(lay, t, y0, end ?? y0);
   vFace(lay, a, count, t.near, y0, y0 + 3, cloth, 4); vFace(lay, a, count, t.far, y0, y0 + 3, cloth, 4);
   lay(strip([k => [t.near, 0, y0 + 3], k => [mid, 0, y0 + 5.6], k => [mid, 0, y0 + 5.6], k => [t.far, 0, y0 + 3]], { from: a, count, tile: 4 }), cloth, { cast: true });
   vEnds(lay, a, count, t.near, t.far, y0, y0 + 3, cloth);
@@ -2031,15 +2576,15 @@ function venueStand(lay, st) {
   const y0 = verge(mid, near(mid)), seats = vMat(st.look === "grass" ? "grass" : "crowd"), shell = vMat("grey");
   const whole = lay, drawn = [];                              // (the stand as it is drawn here goes when a model of it comes: venues\make\stand_<name>.py)
   lay = Object.assign((g, m, o) => { const mesh = whole(g, m, o); drawn.push(mesh); return mesh; }, { add: thing => { drawn.push(thing); return whole.add(thing); } });
-  if (st.look !== "grass") {
+  {                                     // (Lusail Hill's model is built on the ground's own heights, read off this page: it is not leant as well)
     const p = at(mid, near(mid)), ya = verge(a, near(a)), yb = verge(a + count - 1, near(a + count - 1));
-    venueModel(whole, "stand_" + st.name, [p[0], (ya + yb) / 2, p[2]], vAlong(mid) + (away > 0 ? Math.PI : 0), drawn, Math.atan2(yb - ya, (count - 1) * BIN) * (away > 0 ? -1 : 1));
+    venueModel(whole, "stand_" + st.name, [p[0], (ya + yb) / 2, p[2]], vAlong(mid) + (away > 0 ? Math.PI : 0), drawn, st.look === "grass" ? 0 : Math.atan2(yb - ya, (count - 1) * BIN) * (away > 0 ? -1 : 1));
   }
   if (st.look !== "grass") lay(strip([k => [near(k), 0, y0], k => [near(k), 0, y0 + foot]], { from: a, count, uv: (k, c, o, dist) => [-away * dist / WALL_RUN(), c] }), vMat("wallBoards"), { cast: true });
   lay(strip([k => [near(k), 0, y0 + foot], k => [far(k), 0, y0 + top]], { from: a, count, uv: (k, c, o, dist) => [dist / 34, c] }), seats);
   vFace(lay, a, count, far, y0, y0 + top + 1.1, shell, 12);
   vEnds(lay, a, count, near, far, y0, y0 + foot, shell, y0 + top);
-  whole(strip([k => [away * (wall(k) + 0.3), 0.03], k => [far(k) + away * 34, 0.03]], { from: a - 2, count: count + 4, tile: 9 }), vMat("apron"));      // paving from the fence to it, and the concourse behind, lying on the ground
+  whole(strip([k => [away * (wall(k) + 0.3), 0.03], k => [far(k) + away * 34, 0.03]], { from: a - 2, count: count + 4, tile: 9 }), vMat("apron")).userData.ground = true;      // paving from the fence to it, and the concourse behind, lying on the ground
   if (st.roof) {
     const front = k => far(k) - away * deep * st.roof, high = y0 + top + 4.6;
     vSlab(lay, a, count, front, k => far(k) + away * 1.5, high, high + 0.45, vMat("white"));
@@ -2076,7 +2621,7 @@ function venueStandAt(lay, st) {         // a stand by where its front edge is o
   lay(quad(P(p, 0, y0), P(q, 0, y0), P(q, 0, y0 + foot), P(p, 0, y0 + foot)), vMat("grey"), { cast: true });
   lay(quad(P(p, st.deep, y0), P(q, st.deep, y0), P(q, st.deep, y0 + top + 1), P(p, st.deep, y0 + top + 1)), vMat("grey"), { cast: true });
   for (const e of [p, q]) lay(quad(P(e, 0, y0), P(e, st.deep, y0), P(e, st.deep, y0 + top), P(e, 0, y0 + foot)), vMat("grey"), { cast: true });
-  whole(quad(P(p, -6, y0 + 0.03), P(q, -6, y0 + 0.03), P(q, st.deep + 14, y0 + 0.03), P(p, st.deep + 14, y0 + 0.03), [0, 0, wide / 9, 0, wide / 9, 4, 0, 4]), vMat("apron"));
+  whole(quad(P(p, -6, y0 + 0.03), P(q, -6, y0 + 0.03), P(q, st.deep + 14, y0 + 0.03), P(p, st.deep + 14, y0 + 0.03), [0, 0, wide / 9, 0, wide / 9, 4, 0, 4]), vMat("apron")).userData.ground = true;
 }
 
 /* THE REST OF THE PLACE: what stands by itself, and what is beyond the fence. */
@@ -2093,6 +2638,29 @@ function vBoxAt(lay, b, mat, roof) {    // a block by where it is on the map: at
   m.position.set(b.at[0], vFloor(b.at[0], b.at[1]) + b.h / 2, b.at[1]); m.rotation.y = Math.atan2(b.way[0], b.way[1]); m.castShadow = true;
   return lay.add(m);
 }
+/* Such a building as its model, where the venue names one (venues\make\paddock.py: the medical centre, the workshops,
+   the academy building, the marshals' club): its middle on its place, its long side the way the map has it, its front
+   (its doors and its name) turned to the road. The sand it stands in slopes, so it stands level with the highest of
+   the drawn ground under its walls (no door buried), on the plinth its model has under its paving (PLINTH there: 3 m),
+   whose edge shows where the ground falls away; never so high that the plinth would not reach the ground. */
+function vModelAt(lay, b, drawn) {
+  if (!b.model) return;
+  const g = groundAt(b.at[0], b.at[1]), nm = K.normal[g.k], away = Math.sign(g.off) || 1, w = Math.hypot(b.way[0], b.way[1]), ux = b.way[0] / w, uz = b.way[1] / w;
+  let turn = Math.atan2(-uz, ux);                                           // (its own x along the way)
+  if ((Math.sin(turn) * nm[0] + Math.cos(turn) * nm[1]) * away > 0) turn += Math.PI;      // (its front, its own +z, to the road)
+  const [long, wide] = b.size, r = Math.hypot(long + 14, wide + 14) / 2 + 2, top = groundTop(b.at[0] - r, b.at[1] - r, b.at[0] + r, b.at[1] + r);
+  const heights = (along, across) => {                                      // (the drawn ground on a grid over a rectangle about its middle)
+    const hs = [];
+    for (let i = -1; i <= 1; i += 0.5) for (let j = -1; j <= 1; j += 0.5) {
+      const h = top(b.at[0] + (ux * i * along - uz * j * across) / 2, b.at[1] + (uz * i * along + ux * j * across) / 2);
+      if (h !== null) hs.push(h);
+    }
+    return hs;
+  };
+  const walls = heights(long, wide), plot = heights(long + 14, wide + 14);
+  const foot = walls.length ? Math.min(Math.max(...walls), Math.min(...plot) + 2.9) : vFloor(b.at[0], b.at[1]);
+  venueModel(lay, b.model, [b.at[0], foot, b.at[1]], turn, drawn);
+}
 function venueDome(lay, d) {            // a canopy of steel lattice over a pale raft, with a curved wall under it
   const r = d.across / 2, y = vFloor(d.at[0], d.at[1]), web = vMat("lattice");
   const whole = lay, drawn = [];          // (as it is drawn here it goes when the model of it comes: venues\make\vvip.py, three storeys under a round canopy on columns like trees)
@@ -2106,11 +2674,119 @@ function venueDome(lay, d) {            // a canopy of steel lattice over a pale
   const rooms = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.6, r * 0.6, 4, 32, 1, true, 0, Math.PI * 1.25), vMat("glass")); rooms.material.map.repeat.set(1, 1);
   rooms.position.set(d.at[0], y + 2.6, d.at[1]); rooms.scale.set(0.985, 1, 0.985); lay.add(rooms);
 }
+/* THE GROUND AS IT IS DRAWN. The sand beyond the walls is laid falling away from them (replay3d.js), paving and car
+   parks lie on it, and the far ground is under all of it: each is marked as ground (userData.ground), and groundTop
+   reads the height of the highest of them off the meshes themselves, over a piece of the map, for laying something
+   flat ON the ground. A lawn from the map used to be one sheet at the height the ground has at its middle, and the
+   sand under a big one slopes and dips by metres: half of it was under the sand and half a few centimetres over it,
+   so that it came and went with the camera (Eric, 13 Oct 2026: "the sand has some green patches at cettain cangles";
+   measured, up to 2.9 m under at one end of a lawn by the road), and the far ones floated 2 to 4.6 m in the air. */
+function groundTop(x0, z0, x1, z1, cell = 2) {         // (x, z) -> the height of the drawn ground there, or null where there is none
+  const root = farGround && farGround.parent, tris = [], v = new THREE.Vector3();
+  if (!root) return () => null;
+  root.traverse(o => {
+    if (!o.isMesh || !o.userData.ground) return;
+    o.updateMatrixWorld(true);
+    const P = o.geometry.attributes.position, I = o.geometry.index, count = I ? I.count : P.count;
+    const pt = i => { v.fromBufferAttribute(P, I ? I.getX(i) : i).applyMatrix4(o.matrixWorld); return [v.x, v.y, v.z]; };
+    for (let t = 0; t + 2 < count; t += 3) {
+      const a = pt(t), b = pt(t + 1), c = pt(t + 2);
+      if (Math.max(a[0], b[0], c[0]) >= x0 && Math.min(a[0], b[0], c[0]) <= x1 && Math.max(a[2], b[2], c[2]) >= z0 && Math.min(a[2], b[2], c[2]) <= z1) tris.push(a, b, c);
+    }
+  });
+  const nx = Math.max(2, Math.ceil((x1 - x0) / cell) + 1), nz = Math.max(2, Math.ceil((z1 - z0) / cell) + 1), H = new Float32Array(nx * nz).fill(-Infinity);
+  for (let t = 0; t < tris.length; t += 3) {
+    const a = tris[t], b = tris[t + 1], c = tris[t + 2], d = (b[0] - a[0]) * (c[2] - a[2]) - (c[0] - a[0]) * (b[2] - a[2]);
+    if (Math.abs(d) < 1e-6) continue;                   // (seen from above, a line: a wall's face)
+    const i0 = Math.max(0, Math.floor((Math.min(a[0], b[0], c[0]) - x0) / cell)), i1 = Math.min(nx - 1, Math.ceil((Math.max(a[0], b[0], c[0]) - x0) / cell));
+    const j0 = Math.max(0, Math.floor((Math.min(a[2], b[2], c[2]) - z0) / cell)), j1 = Math.min(nz - 1, Math.ceil((Math.max(a[2], b[2], c[2]) - z0) / cell));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
+      const x = x0 + i * cell, z = z0 + j * cell;
+      const wa = ((b[0] - x) * (c[2] - z) - (c[0] - x) * (b[2] - z)) / d, wb = ((c[0] - x) * (a[2] - z) - (a[0] - x) * (c[2] - z)) / d, wc = 1 - wa - wb;
+      if (wa < -1e-4 || wb < -1e-4 || wc < -1e-4) continue;
+      const y = wa * a[1] + wb * b[1] + wc * c[1], q = j * nx + i;
+      if (y > H[q]) H[q] = y;
+    }
+  }
+  const cellAt = (i, j) => H[Math.min(nz - 1, Math.max(0, j)) * nx + Math.min(nx - 1, Math.max(0, i))];
+  return (x, z) => {                                    // (between the points it was read at, in a straight line; at a step in the ground, its top)
+    const fi = (x - x0) / cell, fj = (z - z0) / cell, i = Math.floor(fi), j = Math.floor(fj), u = fi - i, w = fj - j;
+    const hs = [cellAt(i, j), cellAt(i + 1, j), cellAt(i, j + 1), cellAt(i + 1, j + 1)], ks = [(1 - u) * (1 - w), u * (1 - w), (1 - u) * w, u * w];
+    let sum = 0, weight = 0, hi = -Infinity, lo = Infinity;
+    for (let q = 0; q < 4; q++) if (hs[q] > -Infinity) { sum += hs[q] * ks[q]; weight += ks[q]; hi = Math.max(hi, hs[q]); lo = Math.min(lo, hs[q]); }
+    return weight === 0 ? null : hi - lo > 0.25 ? hi : sum / weight;      // (a sheet laid over a step rides its top edge, rather than slicing into it)
+  };
+}
+// A flat shape from the map (a ring of [x, z]) as a sheet lying on the drawn ground: its outline a point every three
+// metres, and a point every three metres inside it (earcut, which three.js triangulates with, keeps a "hole" of one
+// point as a point of the mesh), each at the ground's height there and `lift` over it.
+const drapedTries = [];                  // (how many goes each sheet took: for looking at)
+function draped(ring, lift, tile = 4) {
+  const pts = [];
+  ring.forEach(([ax, az], i) => {
+    const [bx, bz] = ring[(i + 1) % ring.length], long = Math.hypot(bx - ax, bz - az), steps = Math.ceil(long / 3);
+    for (let s = 0; s < steps; s++) pts.push(new THREE.Vector2(ax + (bx - ax) * s / steps, az + (bz - az) * s / steps));
+  });
+  let x0 = Infinity, x1 = -Infinity, z0 = Infinity, z1 = -Infinity;
+  for (const p of pts) { x0 = Math.min(x0, p.x); x1 = Math.max(x1, p.x); z0 = Math.min(z0, p.y); z1 = Math.max(z1, p.y); }
+  const edge = (x, z) => { let least = Infinity; ring.forEach(([ax, az], i) => { const [bx, bz] = ring[(i + 1) % ring.length], dx = bx - ax, dz = bz - az, t = clamp(((x - ax) * dx + (z - az) * dz) / (dx * dx + dz * dz || 1), 0, 1); least = Math.min(least, Math.hypot(ax + dx * t - x, az + dz * t - z)); }); return least; };
+  const inside = (x, z) => { let odd = false; for (let i = 0, j = ring.length - 1; i < ring.length; j = i++) { const [xi, zi] = ring[i], [xj, zj] = ring[j]; if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) odd = !odd; } return odd; };
+  // (earcut takes each inside point as a hole of one point; should it ever leave a piece out, what it made is measured
+  // against the outline and made again with the points set off another way, at the last with none inside. On 14 Oct
+  // 2026 all 63 of Lusail's lawns were whole at the first go: the slivers missing from two of them were the paddock's
+  // paving stepping up 1.3 m under them, since mended in replay3d.js)
+  const tri = (a, b, c) => Math.abs((b.x - a.x) * (c.y - a.y) - (c.x - a.x) * (b.y - a.y)) / 2, want = Math.abs(THREE.ShapeUtils.area(pts));
+  let faces = [], all = pts, tries = 0, got = 0;
+  for (const [step, shift] of [[3, 1.5], [3, 0.4], [3.4, 2.1], [4.2, 1.1], [0, 0]]) {
+    const inner = [];
+    if (step) for (let x = x0 + shift; x < x1; x += step) for (let z = z0 + shift; z < z1; z += step) if (inside(x, z) && edge(x, z) > 1.2) inner.push([new THREE.Vector2(x, z)]);
+    faces = THREE.ShapeUtils.triangulateShape(pts, inner); all = pts.concat(inner.map(h => h[0])); tries++;
+    got = faces.reduce((sum, [a, b, c]) => sum + tri(all[a], all[b], all[c]), 0);
+    if (Math.abs(got - want) < want * 0.002 + 0.2) break;
+  }
+  drapedTries.push([tries, +(got / (want || 1)).toFixed(4), Math.round(want)]);
+  const top = groundTop(x0 - 3, z0 - 3, x1 + 3, z1 + 3), pos = new Float32Array(all.length * 3), uv = new Float32Array(all.length * 2), idx = [];
+  all.forEach((p, i) => { pos[i * 3] = p.x; pos[i * 3 + 1] = (top(p.x, p.y) ?? vFloor(p.x, p.y)) + lift; pos[i * 3 + 2] = p.y; uv[i * 2] = p.x / tile; uv[i * 2 + 1] = p.y / tile; });
+  for (const [a, b, c] of faces) {                      // each face turned up
+    const up = (all[b].y - all[a].y) * (all[c].x - all[a].x) - (all[b].x - all[a].x) * (all[c].y - all[a].y);
+    idx.push(...(up >= 0 ? [a, b, c] : [a, c, b]));
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute("position", new THREE.BufferAttribute(pos, 3)); g.setAttribute("uv", new THREE.BufferAttribute(uv, 2)); g.setIndex(idx); g.computeVertexNormals();
+  return g;
+}
+// Grass as a picture `tile` metres square: dark (under the floodlights a brighter green reads as paint), mottled where
+// it grows thicker and thinner, flecked with lighter and drier blades. It throws dice of its own, so that nothing
+// else the circuit is built with moves.
+function turfPicture() {
+  const d = seeded(97);
+  return tex(256, 256, (c, w, h) => {
+    c.fillStyle = "#1b3b20"; c.fillRect(0, 0, w, h);
+    for (let i = 0; i < 40; i++) {                      // (each patch drawn again a tile over, so the picture meets itself)
+      const x = d() * w, y = d() * h, r = 20 + d() * 50, a = 0.05 + d() * 0.08, g = c.createRadialGradient(x, y, 0, x, y, r);
+      g.addColorStop(0, d() < 0.5 ? `rgba(0,0,0,${a})` : `rgba(90,130,60,${a})`); g.addColorStop(1, "rgba(0,0,0,0)"); c.fillStyle = g;
+      for (const [ox, oy] of [[0, 0], [w, 0], [-w, 0], [0, h], [0, -h]]) { c.save(); c.translate(ox, oy); c.fillRect(x - r, y - r, 2 * r, 2 * r); c.restore(); }
+    }
+    for (let i = 0; i < 9000; i++) {
+      const t = d();
+      c.fillStyle = t < 0.45 ? `rgba(0,0,0,${d() * 0.35})` : t < 0.9 ? `rgba(70,120,55,${d() * 0.45})` : `rgba(150,140,80,${d() * 0.35})`;
+      c.fillRect(d() * w, d() * h, 1, 1 + d() * 3);
+    }
+  });
+}
 function venueLot(lay, p, far) {        // a car park: tarmac with bays and cars, and lamps on poles over it
-  const [long, wide] = p.size, g = new THREE.PlaneGeometry(wide, long).rotateX(-Math.PI / 2), uv = g.attributes.uv;
+  const [long, wide] = p.size, y = vFloor(p.at[0], p.at[1]), yaw = Math.atan2(p.way[0], p.way[1]), sn = Math.sin(yaw), cs = Math.cos(yaw);
+  const g = new THREE.PlaneGeometry(wide, long, Math.ceil(wide / 4), Math.ceil(long / 4)).rotateX(-Math.PI / 2), uv = g.attributes.uv, P = g.attributes.position;
   for (let i = 0; i < uv.count; i++) uv.setXY(i, uv.getX(i) * wide / 40, uv.getY(i) * long / 40);
-  const m = new THREE.Mesh(g, vMat("lot")), y = vFloor(p.at[0], p.at[1]), yaw = Math.atan2(p.way[0], p.way[1]), sn = Math.sin(yaw), cs = Math.cos(yaw);
-  m.position.set(p.at[0], y + 0.04, p.at[1]); m.rotation.y = yaw; m.receiveShadow = false; lay.add(m);
+  // laid on the ground under it, a point every four metres (groundTop): as one flat sheet it went under the sand where that falls away
+  const reach = Math.hypot(long, wide) / 2 + 4, top = groundTop(p.at[0] - reach, p.at[1] - reach, p.at[0] + reach, p.at[1] + reach);
+  for (let i = 0; i < P.count; i++) {
+    const lx = P.getX(i), lz = P.getZ(i), x = p.at[0] + lx * cs + lz * sn, z = p.at[1] - lx * sn + lz * cs;
+    P.setXYZ(i, x, (top(x, z) ?? y) + 0.04, z);
+  }
+  g.computeVertexNormals();
+  const m = new THREE.Mesh(g, vMat("lot"));
+  m.receiveShadow = false; m.userData.ground = true; lay.add(m);
   for (let a = -long / 2 + 35; a < long / 2; a += 70) for (let b = -wide / 2 + 35; b < wide / 2; b += 70) far.cool.push(p.at[0] + a * sn + b * cs, y + 10, p.at[1] + a * cs - b * sn);
 }
 /* WHAT IS GREEN, AND WHERE. A circuit in the desert is bare sand with a few planted places, so nothing is planted by
@@ -2147,13 +2823,11 @@ function venueTrees(lay) {              // the trees, shrubs, grasses and lawns
     const q = span(ring), want = Math.round(q.area / PLANTS.bed);
     for (let got = 0, tries = 0; got < want && tries < want * 40; tries++) { const x = q.x0 + own() * (q.x1 - q.x0), z = q.z0 + own() * (q.z1 - q.z0); if (inside(ring, x, z)) { low.push([x, vFloor(x, z), z, own() * TAU, 0.75 + own() * 0.6, own()]); got++; } }
   }
-  if ((V.lawns || []).length) {                    // a lawn: its outline, laid flat
-    const turf = new THREE.MeshStandardMaterial({ color: 0x17361d, roughness: 1 });      // (dark: under the floodlights a brighter green reads as paint)
-    toySkin.push([turf, { color: new THREE.Color(0x4f9d4b) }]);
-    for (const ring of V.lawns) {
-      const q = span(ring), m = new THREE.Mesh(new THREE.ShapeGeometry(new THREE.Shape(ring.map(([x, z]) => new THREE.Vector2(x, -z)))).rotateX(-Math.PI / 2), turf);
-      m.position.y = vFloor((q.x0 + q.x1) / 2, (q.z0 + q.z1) / 2) + 0.05; m.receiveShadow = true; lay.add(m);
-    }
+  if ((V.lawns || []).length) {                    // a lawn: its outline, laid on the ground under it (draped, groundTop)
+    const turf = new THREE.MeshStandardMaterial({ map: turfPicture(), roughness: 1, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -4 });
+    turf.name = "lawn";
+    toySkin.push([turf, { map: null, color: new THREE.Color(0x4f9d4b) }]);
+    for (const ring of V.lawns) { const m = new THREE.Mesh(draped(ring, 0.06), turf); m.receiveShadow = true; lay.add(m); }
   }
   if (!where.length && !low.length) return;
   const leaf = new THREE.MeshStandardMaterial({ color: 0x1f4f2c, roughness: 1, flatShading: true }), bark = new THREE.MeshStandardMaterial({ color: 0x3b2f24, roughness: 1 });
@@ -2223,11 +2897,16 @@ function venueArena(lay, A) {           // the dome on the skyline: white, a dar
   const dome = new THREE.Mesh(new THREE.SphereGeometry(1, 40, 14, 0, TAU, 0, Math.PI / 2).scale(A.size[0] / 2, A.h, A.size[1] / 2), skin);
   dome.position.set(A.at[0], vFloor(A.at[0], A.at[1]), A.at[1]); dome.rotation.y = Math.atan2(A.way[0], A.way[1]) + Math.PI / 2; lay.add(dome);
 }
-function vGlows(list, colour, size) {   // lamps a long way off: a soft point of light each
+function vGlows(list, colour, size, tight = false) {   // lamps a long way off: a soft point of light each
   if (!list.length) return null;
   const g = new THREE.BufferGeometry(); g.setAttribute("position", new THREE.Float32BufferAttribute(list, 3));
-  const glows = new THREE.Points(g, new THREE.PointsMaterial({ map: tex(32, 32, (c, w) => {
-    const q = c.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2); q.addColorStop(0, "rgba(255,255,255,1)"); q.addColorStop(0.3, "rgba(255,255,255,0.45)"); q.addColorStop(1, "rgba(255,255,255,0)");
+  // (tight: lamps close enough to the road to be passed, the short ones on the fence, whose glow was a ball 3.4 m
+  // across, half bright out to a third of it: now their light is in a small core with a faint skirt, as the masts'
+  // is. The far ones keep the wide glow: a long way off, it is a few pixels and nothing less would show.)
+  const glows = new THREE.Points(g, new THREE.PointsMaterial({ map: tex(tight ? 64 : 32, tight ? 64 : 32, (c, w) => {
+    const q = c.createRadialGradient(w / 2, w / 2, 0, w / 2, w / 2, w / 2);
+    if (tight) { q.addColorStop(0, "rgba(255,255,255,1)"); q.addColorStop(0.08, "rgba(255,255,255,0.6)"); q.addColorStop(0.22, "rgba(255,255,255,0.14)"); q.addColorStop(0.5, "rgba(255,255,255,0.025)"); q.addColorStop(1, "rgba(255,255,255,0)"); }
+    else { q.addColorStop(0, "rgba(255,255,255,1)"); q.addColorStop(0.3, "rgba(255,255,255,0.45)"); q.addColorStop(1, "rgba(255,255,255,0)"); }
     c.fillStyle = q; c.fillRect(0, 0, w, w);
   }, { repeat: false }), color: new THREE.Color(...colour), size, sizeAttenuation: true, transparent: true, depthWrite: false, blending: THREE.AdditiveBlending, fog: false }));
   nightOnly.push(glows);                // (put away in daylight: replay3d_toy.js)
@@ -2251,9 +2930,10 @@ function venueLights(lay) {
     if (STATIONS.some(st => Math.hypot(st.pos.x - p[0], st.pos.z - p[2]) < 7)) continue;
     places.push([p[0], p[1], p[2], vAlong(k) + (sign > 0 ? Math.PI : 0), 1]);
     glow.push(p[0] - nm[0] * sign * 0.5, p[1] + L.h - 0.15, p[2] - nm[1] * sign * 0.5);
+    floodLamp(p[0], p[2], L.h, 0.35, K.centre[k][0] - p[0], K.centre[k][2] - p[2], 36);      // its light on the ground (FLOOD): one lamp, low, over the road's edge
   }
   vModel("light_short_shell", parts => vCopies(lay, parts, places, { cast: false, wear: (kind, part) => vLook(part.material) }));
-  const lamps = vGlows(glow, [1.0, 0.95, 0.86], 3.4);
+  const lamps = vGlows(glow, [1.0, 0.95, 0.86], 2.2, true);
   if (lamps) lay.add(lamps);
 }
 function venueBuild(lay) {
@@ -2261,7 +2941,7 @@ function venueBuild(lay) {
   for (const st of V.stands || []) venueStand(lay, st);
   for (const st of V.standsAt || []) venueStandAt(lay, st);
   if (V.vvip) venueDome(lay, V.vvip);
-  for (const b of V.blocks || []) vBoxAt(lay, b, vMat(b.look || "windows"));
+  for (const b of V.blocks || []) vModelAt(lay, b, [vBoxAt(lay, b, vMat(b.look || "windows"))]);
   for (const p of V.carParks || []) venueLot(lay, p, far);
   venueTrees(lay);
   venuePanels(lay);
@@ -2279,13 +2959,59 @@ function venueBuild(lay) {
       for (let d = 0; d < len; d += 45) for (const side of [-14, 14]) far.warm.push(x0 + (x1 - x0) * d / len + nx * side, vFloor(x0, z0) + 12, z0 + (z1 - z0) * d / len + nz * side);
     }
   }
-  for (const st of STATIONS) {            // the television cameras the replay looks through: each on a scaffold tower, with a deck and a rail
-    const y = vFloor(st.pos.x, st.pos.z), tall = Math.max(2, st.pos.y - y - 2.1), g = new THREE.BoxGeometry(2.4, tall, 2.4), uv = g.attributes.uv;      // (the deck is a man's height below the lens)
+  venueTowers(lay);
+  // (the road's and the car parks' lamps were 26 m glows, wide and half bright to a third of the way out: from the
+  // track a row of beige balls along the skyline. Now small points with a faint skirt, as the near lamps are)
+  for (const [list, colour, size] of [[far.warm, [1.0, 0.72, 0.4], 12], [far.cool, [0.85, 0.92, 1.0], 9], [far.red, [1.0, 0.1, 0.08], 14]]) { const glow = vGlows(list, colour, size, true); if (glow) lay.add(glow); }
+  // their light on the ground (FLOOD): pools round the road's lamps (on 12 m poles) and the car parks' (10 m, bigger)
+  for (let i = 0; i < far.warm.length; i += 3) floodLamp(far.warm[i], far.warm[i + 2], 11, 0.5, 0, 0, 70);
+  for (let i = 0; i < far.cool.length; i += 3) floodLamp(far.cool[i], far.cool[i + 2], 10, 0.8, 0, 0, 70);
+}
+/* THE TELEVISION CAMERAS' TOWERS, one where each camera the replay films from stands (STATIONS in replay3d.js),
+   built in Blender (venues\make\camera_tower.py): a scaffold of tubes with a ladder up its back, as tall as its
+   deck is high (its model is made 5 m tall and stretched to each), and on it the deck with its rails and the
+   league's banner, the camera on its tripod and its operator, turned to the stretch of road that camera films.
+   While the replay films from a tower, that tower's top is put away (towersOutOf): the replay's own camera is
+   where that one stands. Until the models come, or where they never do, a box with scaffold on it and a deck. */
+const towerSet = { tops: [], out: -1 };
+function venueTowers(lay) {
+  const legs = [], tops = [], drawn = [];
+  for (const st of STATIONS) {
+    const y = vFloor(st.pos.x, st.pos.z), tall = Math.max(2, st.pos.y - y - 2.1), aim = K.centre[wrap(st.k - 12)];      // (the deck is a man's height below the lens, which looks up the road at what is coming)
+    const turn = Math.atan2(aim[0] - st.pos.x, aim[2] - st.pos.z);
+    legs.push([st.pos.x, y, st.pos.z, turn, tall]); tops.push([st.pos.x, y + tall, st.pos.z, turn, 1]);
+    const g = new THREE.BoxGeometry(2.4, tall, 2.4), uv = g.attributes.uv;
     for (let i = 0; i < uv.count; i++) if (Math.floor(i / 4) !== 2 && Math.floor(i / 4) !== 3) uv.setY(i, uv.getY(i) * tall / 2.4);
-    const tower = new THREE.Mesh(g, vMat("truss")); tower.position.set(st.pos.x, y + tall / 2, st.pos.z); tower.castShadow = true; lay.add(tower);
-    const deck = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.14, 3.0), vMat("dark")); deck.position.set(st.pos.x, y + tall + 0.07, st.pos.z); lay.add(deck);
+    const tower = new THREE.Mesh(g, vMat("truss")); tower.position.set(st.pos.x, y + tall / 2, st.pos.z); tower.castShadow = true; drawn.push(lay.add(tower));
+    const deck = new THREE.Mesh(new THREE.BoxGeometry(3.0, 0.14, 3.0), vMat("dark")); deck.position.set(st.pos.x, y + tall + 0.07, st.pos.z); drawn.push(lay.add(deck));
   }
-  for (const [list, colour, size] of [[far.warm, [1.0, 0.72, 0.4], 26], [far.cool, [0.85, 0.92, 1.0], 16], [far.red, [1.0, 0.1, 0.08], 30]]) { const glow = vGlows(list, colour, size); if (glow) lay.add(glow); }
+  let come = 0;
+  const arrived = () => { if (++come === 2) for (const old of drawn) old.visible = false; };
+  vModel("camera_tower_legs_shell", parts => {
+    const d = new THREE.Object3D();
+    for (const p of parts) {
+      const mesh = new THREE.InstancedMesh(p.geometry, vLook(p.material), legs.length);
+      legs.forEach(([x, y, z, turn, tall], i) => { d.position.set(x, y, z); d.rotation.set(0, turn, 0); d.scale.set(1, tall / 5, 1); d.updateMatrix(); mesh.setMatrixAt(i, d.matrix); });
+      mesh.castShadow = true; lay.add(mesh);
+    }
+    arrived();
+  });
+  vModel("camera_tower_top_shell", parts => {
+    towerSet.tops = vCopies(lay, parts, tops, { wear: (kind, part) => vLook(part.material) });
+    for (const mesh of towerSet.tops) mesh.userData.home = mesh.instanceMatrix.array.slice();
+    const now = towerSet.out; towerSet.out = -1; towersOutOf(now);      // (the camera filming when they came)
+    arrived();
+  });
+}
+function towersOutOf(i) {                  // i: the camera that is filming, or -1 for none of them
+  if (i === towerSet.out) return;
+  for (const mesh of towerSet.tops) {
+    const a = mesh.instanceMatrix.array, home = mesh.userData.home, was = towerSet.out;
+    if (was >= 0) a.set(home.subarray(was * 16, was * 16 + 16), was * 16);
+    if (i >= 0) { a.fill(0, i * 16, i * 16 + 16); a[i * 16 + 15] = 1; }      // (shrunk to nothing)
+    mesh.instanceMatrix.needsUpdate = true;
+  }
+  towerSet.out = i;
 }
 /* What stands on the horizon, each thing the way it really is from here and as big as it really looks: towers with
    their windows lit, a pair of crescents, a stadium's bowl. Hung on the sky's own shell (4200 m out), so they sit
@@ -2361,17 +3087,18 @@ function vModel(name, then) {
     gltf.scene.traverse(o => {
       if (!o.isMesh) return;
       if (o.material.map) o.material.map.anisotropy = 8;
-      parts.push({ name: o.name, kind: o.name.split("_")[0], geometry: o.geometry.clone().applyMatrix4(o.matrixWorld), material: o.material });
+      const chain = []; for (let a = o; a; a = a.parent) chain.push(a.name);      // (for a shell of several things: K.scatter's node takes one of them)
+      parts.push({ name: o.name, chain, kind: o.name.split("_")[0], geometry: o.geometry.clone().applyMatrix4(o.matrixWorld), material: o.material });
     });
     then(parts, (gltf.asset && gltf.asset.extras) || null);
   }, () => {});
 }
-function vCopies(lay, parts, places, o = {}) {      // a prop stood in many places: [x, y, z, turned so far about the upright, how big]; o.wear(kind, part) may give a part another material
+function vCopies(lay, parts, places, o = {}) {      // a prop stood in many places: [x, y, z, turned so far about the upright, how big, tilted over its own x, over its own z]; o.wear(kind, part) may give a part another material
   const d = new THREE.Object3D(), made = [];
   if (!places.length) return made;
   for (const p of parts) {
     const mesh = new THREE.InstancedMesh(p.geometry, (o.wear && o.wear(p.kind, p)) || p.material, places.length);
-    places.forEach(([x, y, z, turn = 0, size = 1], i) => { d.position.set(x, y, z); d.rotation.set(0, turn, 0); d.scale.setScalar(size); d.updateMatrix(); mesh.setMatrixAt(i, d.matrix); });
+    places.forEach(([x, y, z, turn = 0, size = 1, tx = 0, tz = 0], i) => { d.position.set(x, y, z); d.rotation.set(tx, turn, tz, "YXZ"); d.scale.setScalar(size); d.updateMatrix(); mesh.setMatrixAt(i, d.matrix); });
     mesh.castShadow = o.cast !== false && p.kind !== "lamp";
     lay.add(mesh); made.push(mesh);
   }
@@ -2423,7 +3150,7 @@ function venueProps(lay) {
    a brightness and a twinkle of its own. The whole sky is hung on the circuit: the heart of the Milky Way stands
    low over the far end of the start straight, where the cameras look as the lights go out, and it turns about
    the pole at the rate the real one does. */
-const SKY = { nebula: 1, stars: 1, twinkle: 1, meteors: 0.5, spin: 1 };      // each can be changed as it runs (Stage3D.sky); nebula is all the painted glow
+const SKY = { nebula: 0.75, stars: 0.65, twinkle: 1, meteors: 0.5, spin: 1 };      // each can be changed as it runs (Stage3D.sky); nebula is all the painted glow (both turned down 15 Oct 2026: the floodlights wash a sky out)
 const CLOUDS = [   // where (degrees right of the start straight, degrees up), how wide (degrees), two colours, how strong
   [ -34, 27, 24, [1.00, 0.16, 0.34], [0.52, 0.14, 0.86], 1.15],      // rose into violet, left of the core
   [   9, 15, 14, [1.00, 0.46, 0.10], [1.00, 0.20, 0.26], 1.20],      // amber and red, in the core's own dust
@@ -2565,7 +3292,10 @@ function sky() {
         vec3 d = normalize(p);
         float h = d.y, air = smoothstep(-0.01, 0.15, h);                   // the thick air near the ground dims what is behind it
         vec3 col = textureCube(sky, spin * d).rgb * gain * (0.12 + 0.88 * air);
-        col += vec3(0.060, 0.050, 0.075) * exp(-max(h, 0.0) * 7.0);          // the circuit's and the city's light, hanging in that air
+        // the circuit's own light hanging in the air over it, a pale dome low down, and the city's, fainter and higher
+        // (it was a faint violet: a floodlit place lights its own sky. Eric, 15 Oct 2026, agreeing to "a bit of light
+        // glow near the horizon and fewer stars, like a lit venue's sky")
+        col += vec3(0.088, 0.075, 0.070) * exp(-max(h, 0.0) * 8.5) + vec3(0.014, 0.016, 0.022) * exp(-max(h, 0.0) * 2.2);
         col = mix(col, vec3(0.010, 0.010, 0.015), smoothstep(0.0, -0.05, h));
         gl_FragColor = vec4(col, 1.0);
         #include <tonemapping_fragment>
@@ -2728,7 +3458,7 @@ function farPlace(thing, az, alt, dist = 4600) {                     // hang som
 // ---- which sky
 // The night sky is always there. Each of the others adds its own things to it (and turns the Milky Way down to
 // suit); they are built the first time they are picked.
-const SKIES = [["night", "Night sky"], ["fleet", "Star Destroyers vs MC75 cruisers"], ["borg", "Starfleet vs the Borg"], ["giant", "Ringed giant"]];
+const SKIES = [["day", "Daytime"], ["night", "Night sky"], ["fleet", "Star Destroyers vs MC75 cruisers"], ["borg", "Starfleet vs the Borg"], ["giant", "Ringed giant"]];
 const SKY_BUILD = { giant: ringedGiant };                            // name -> a function giving { group, far, glow, step(t) }
 const skySets = {};
 let skyNow = "night";
@@ -2745,7 +3475,78 @@ function showSky() {
   night.moon.visible = skyNow === "night";
   night.shown = skyNow;
 }
+// ---- daytime
+// Eric, 23 Oct 2026, of a race raced in the morning drawn under the stars: "why didnt we render a daytime mode in the
+// dropdown? can we do that now". By day the night is put away as the model on a table puts it away (replay3d_toy.js
+// toySet): the stars, the moon and the mist go, and the lamps' glows; the floodlights' light on the ground is off and
+// the masts shine for nobody; what was painted dark for the night takes its daylight colour (the sand, the grass, the
+// trees). In their place a sky of the air's own scattering (three.js's Sky), a sun in it two thirds of the way up the
+// morning, which the one shadow-casting light stands with, and that same sky in what the paint reflects.
+const DAY = { on: false, sky: null, env: null, dir: new THREE.Vector3(), was: null, exposure: 0.62, glow: 0.06, lamps: null };
+function daySet(on) {
+  if (DAY.on === on || !hemi) return;
+  DAY.on = on;
+  if (!DAY.was) DAY.was = { fog: scene.fog, hemi: [hemi.color.getHex(), hemi.groundColor.getHex(), hemi.intensity], sun: [sun.color.getHex(), sun.intensity],
+                            fill: fillLight.intensity, env: scene.environment, envI: scene.environmentIntensity, ground: farGround.material.color.getHex(),
+                            exposure: renderer.toneMappingExposure, glow: bloom.strength };
+  const w = DAY.was;
+  if (on && !DAY.sky) {
+    DAY.dir.copy(night.at(118, 47)).normalize();                     // (from the start straight's right and ahead, 47 degrees up)
+    const dress = q => { const u = q.material.uniforms; u.turbidity.value = 3; u.rayleigh.value = 1.1; u.mieCoefficient.value = 0.003; u.mieDirectionalG.value = 0.8; u.sunPosition.value.copy(DAY.dir); return q; };
+    DAY.sky = dress(new Sky()); DAY.sky.scale.setScalar(8000); DAY.sky.renderOrder = -2; scene.add(DAY.sky);
+    const pm = new THREE.PMREMGenerator(renderer), round = new THREE.Scene(), small = dress(new Sky());
+    small.scale.setScalar(1000); round.add(small);
+    DAY.env = pm.fromScene(round, 0, 0.1, 2000).texture; pm.dispose();
+  }
+  if (DAY.sky) DAY.sky.visible = on;
+  // (the lamps' faces, drawn as bright as a lamp is, and the lit windows: by day the lamps are off and the rooms are
+  // lit by the day, so their faces go grey and the windows show only a little of their own light)
+  dayLamps(on);
+  skyRoot.visible = !on;
+  for (const q of nightOnly) q.visible = !on;
+  scene.fog = on ? new THREE.FogExp2(0xc9d6e6, 0.0001) : w.fog;
+  hemi.color.setHex(on ? 0xd8e6ff : w.hemi[0]); hemi.groundColor.setHex(on ? 0xb9a07a : w.hemi[1]); hemi.intensity = on ? 1.5 : w.hemi[2];
+  sun.color.setHex(on ? 0xfff2df : w.sun[0]); sun.intensity = on ? 4.2 : w.sun[1];
+  fillLight.intensity = on ? 0.3 : w.fill;
+  fillLight.castShadow = !on && quality > 1;                         // (one sun, one shadow)
+  FLOOD.uniforms.floodOn.value = on || !FLOOD.uniforms.floodMap.value ? 0 : 1;
+  if (on) for (const lamp of lamps) lamp.intensity = 0;
+  scene.environment = on ? DAY.env : w.env; scene.environmentIntensity = on ? 0.35 : w.envI;
+  // (the sky is far brighter than the night was: the picture is taken down to suit, as three.js's own sky is shown, and
+  // the glow round bright things, which by night is the lamps', kept faint: in daylight it whited out everything sunlit)
+  renderer.toneMappingExposure = on ? DAY.exposure : w.exposure; bloom.strength = on ? DAY.glow : w.glow;
+  farGround.material.color.setHex(on ? (K.ground ? 0x7f7a4c : TOY.ground) : w.ground);      // (real ground: the far plane, under it, is land)
+  for (const [mat, toy] of toySkin) {                                // (what was painted for the night, in its daylight colours)
+    if (on) {
+      if (mat.userData.night) continue;
+      mat.userData.night = {};
+      for (const key in toy) {
+        mat.userData.night[key] = mat[key] && mat[key].isColor ? mat[key].clone() : mat[key];
+        if (toy[key] && toy[key].isColor) mat[key].copy(toy[key]); else mat[key] = toy[key];
+      }
+    } else if (mat.userData.night) {
+      for (const key in mat.userData.night) { const was = mat.userData.night[key]; if (was && was.isColor) mat[key].copy(was); else mat[key] = was; }
+      delete mat.userData.night;
+    }
+    mat.needsUpdate = true;
+  }
+}
+// The lamps' faces and the lit windows (models arrive one by one: looked for again now and then while it is day).
+function dayLamps(on) {
+  DAY.lamps = DAY.lamps || [];
+  scene.traverse(o => { if (!o.isMesh) return; for (const m of Array.isArray(o.material) ? o.material : [o.material]) {
+    if (!m || DAY.lamps.some(q => q[0] === m)) continue;
+    if (m.isMeshBasicMaterial && m.color && Math.min(m.color.r, m.color.g, m.color.b) > 1.5) DAY.lamps.push([m, "color", m.color.clone()]);
+    else if (m.emissive && m.emissiveMap && m.emissive.getHex() !== 0) DAY.lamps.push([m, "emissive", m.emissive.clone()]);
+  } });
+  for (const [m, key, was] of DAY.lamps) {
+    if (key === "color") m.color.copy(on ? new THREE.Color(0.32, 0.32, 0.33) : was);
+    else m.emissive.copy(on ? was.clone().multiplyScalar(0.15) : was);
+  }
+}
 function skyStep(t) {                 // each frame: the hour, the twinkle, whichever sky is up, and now and then a shooting star
+  daySet(skyNow === "day");
+  if (DAY.on) { if ((DAY.tick = (DAY.tick || 0) + 1) % 120 === 0) dayLamps(true); return; }
   const dome = night.dome;
   if (!dome) return;
   if (night.shown !== skyNow) showSky();
@@ -3599,6 +4400,10 @@ function dressCar(car, name, kit) {
       for (const slot in w.rim) spin.add(piece(w.rim[slot], slot));
     }
     turned.add(spin); hold.add(turned); alt.ground.add(hold);
+    if (w.w === undefined && w.wide === undefined) {      // how wide the tyre is (an adopted wheel knows; a made one is measured, once)
+      if (w.tyre) { w.tyre.computeBoundingBox(); w.wide = w.tyre.boundingBox.max.x - w.tyre.boundingBox.min.x; } else w.wide = 0.3;
+    }
+    contactUnder(hold, w.r, w.w ?? w.wide);               // its dark on the road where it touches (replay3d.js)
     alt.wheels.push({ hold, spin, r: w.r, steers, way: x < 0 && !w.own ? -1 : 1 });
   }
   for (const slot in kit.ground || {}) alt.ground.add(piece(kit.ground[slot], slot));      // things lying on the road under it
@@ -4482,6 +5287,52 @@ MAKE.warthog.needs = ["driver+", "gunner+", "warthog_a!", "warthog_b!", "warthog
 //             Eric: "the steering wheel needs to react with the wheel angle properly and the arms need to move with
 //             the wheel".
 // Not yet: wings that break (the typed-in car's come apart in pieces; this one's stay whole).
+//   lights    the lamp on its crash structure and the strips down its rear wing's endplates are the car's lights, lit
+//             when the page says (lightsOf in replay_template.html: warnings and the battery's signals, no brake
+//             light). Over the lamp in the middle lies a ring of LEDs, as 2026's is (ledRing): Eric's photographs of
+//             them lit at night, 14 Oct 2026, "that crisp bright shine".
+// A ring of eighteen LEDs on black, for laying over the lamp on a car's crash structure: lit, its colour (set every
+// frame with the car's light, far past white) makes the dots blaze and the glow pass does the rest; unlit, dark red.
+let ledDots = null;
+function ledRing(alt) {
+  const u = alt.u;
+  let lamp = null;
+  alt.root.traverse(o => { if (!lamp && o.isMesh && o.material === u.light) lamp = o; });
+  if (!lamp) return null;
+  const P = lamp.geometry.attributes.position;           // the lamp in the middle: the light's corners near the car's middle line and low down
+  let x0 = Infinity, x1 = -Infinity, y0 = Infinity, y1 = -Infinity, z = 0, n = 0;
+  for (let i = 0; i < P.count; i++) {
+    const x = P.getX(i), y = P.getY(i);
+    if (Math.abs(x) > 0.15 || y > 0.7) continue;
+    x0 = Math.min(x0, x); x1 = Math.max(x1, x); y0 = Math.min(y0, y); y1 = Math.max(y1, y); z += P.getZ(i); n++;
+  }
+  if (!n) return null;
+  if (!ledDots) ledDots = tex(128, 128, (g, w, h) => {
+    g.fillStyle = "#040101"; g.fillRect(0, 0, w, h);
+    g.strokeStyle = "rgba(255,255,255,0.22)"; g.lineWidth = 9; g.beginPath(); g.arc(w / 2, h / 2, w * 0.36, 0, TAU); g.stroke();      // (the ring itself, faintly, between the dots)
+    g.fillStyle = "#fff";
+    for (let k = 0; k < 18; k++) { const a = k / 18 * TAU; g.beginPath(); g.arc(w / 2 + Math.cos(a) * w * 0.36, h / 2 + Math.sin(a) * w * 0.36, 5.2, 0, TAU); g.fill(); }
+  }, { repeat: false, aniso: 8 });
+  const mat = u.ring = new THREE.MeshBasicMaterial({ map: ledDots, color: u.light.color.clone(), side: both });
+  const ring = new THREE.Mesh(new THREE.CircleGeometry(Math.max(x1 - x0, y1 - y0) / 2 * 1.06, 40), mat);
+  ring.position.set((x0 + x1) / 2, (y0 + y1) / 2, z / n - 0.004);      // (a hair behind the model's own lamp: the car's back is towards -z)
+  ring.rotation.y = Math.PI;
+  lamp.add(ring);
+  // and an amber light at the outer end of each mirror, to be seen from the side and the front (u.amber: set every
+  // frame in replay3d.js, lit by lightsOf on the grid in neutral, flashing when the car is stopped or crawling)
+  let glass = null;
+  if (alt.mirror) alt.root.traverse(o => { if (!glass && o.isMesh && o.material === alt.mirror) glass = o; });
+  const panes = glass ? mirrorPanes(glass.geometry) : null;
+  if (panes) {
+    const amber = u.amber = new THREE.MeshBasicMaterial({ color: new THREE.Color(0.05, 0.025, 0.002) });
+    for (const pane of panes) {
+      const bar = new THREE.Mesh(new THREE.BoxGeometry(0.014, 0.026, 0.06), amber);
+      bar.position.set(pane.at.x + pane.side * (pane.across / 2 + 0.006), pane.at.y, pane.at.z + 0.03);
+      glass.add(bar);
+    }
+  }
+  return ring;
+}
 const F1_WHERE = `
 vec2 livUv(vec3 P) {
   float ax = abs(P.x);
@@ -4607,14 +5458,20 @@ function f1Kit(rec, real, man, rig, keep, sheets) {      // the car made of one 
   const wheelWear = (q, u, alt) => {                        // the tyres: one material a car, so that the markings on their walls can be that car's compound
     if (!/sidewall/.test(q.material.name)) return null;
     if (!alt.tyres) {
-      alt.tyres = keep(alt, q.material.clone());
+      // (rubber is dull: the model's tyres came at 0.4 roughness, fully reflecting, and shone like plastic. Eric, 15 Oct
+      // 2026, of an onboard: "tires seem to be overly shiny, they might be slighly more reflective on the far edges but
+      // the majority of the tire has a very dull matte reflective surface". Rough as it is, a surface still catches the
+      // light where it turns away from the eye, which is the sheen on the edges: there the rubber is drawn less rough,
+      // down to 0.5 where it is seen edge on)
+      alt.tyres = keep(alt, Object.assign(q.material.clone(), { roughness: 0.88, metalness: 0, envMapIntensity: 0.35 }));
       alt.compound = { value: new THREE.Color(0.7, 0.7, 0.7) };
       alt.tyres.onBeforeCompile = sh => {
         sh.uniforms.compound = alt.compound;
         sh.fragmentShader = sh.fragmentShader.replace("#include <common>", "#include <common>\nuniform vec3 compound;")
-          .replace("#include <map_fragment>", "#include <map_fragment>\n{ float hi = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), lo = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)); if (hi - lo > 0.16) diffuseColor.rgb = compound * hi; }");
+          .replace("#include <map_fragment>", "#include <map_fragment>\n{ float hi = max(diffuseColor.r, max(diffuseColor.g, diffuseColor.b)), lo = min(diffuseColor.r, min(diffuseColor.g, diffuseColor.b)); if (hi - lo > 0.16) diffuseColor.rgb = compound * hi; }")
+          .replace("#include <normal_fragment_maps>", "#include <normal_fragment_maps>\nroughnessFactor = mix(roughnessFactor, min(roughnessFactor, 0.5), pow(1.0 - abs(dot(normal, normalize(vViewPosition))), 3.0));");
       };
-      alt.tyres.customProgramCacheKey = () => "compound";
+      alt.tyres.customProgramCacheKey = () => "compound rim";
     }
     return alt.tyres;
   };
@@ -4628,6 +5485,7 @@ function f1Kit(rec, real, man, rig, keep, sheets) {      // the car made of one 
            wheel: order.map(q => W[q]), wheels: order.map((q, n) => [W[q].at.x, W[q].at.z, q[0] === "F", n]),
            tall: 0, pod: [0.12, 1.115, -0.07], blob: [1, 1], farStock: true,      // the camera: in the front of the left arm of the T on top of the airbox, where the broadcast's is
            step(alt, p, t) {
+             if (alt.ring === undefined) alt.ring = ledRing(alt);      // (once: the ring of LEDs over its lamp, when the model is first drawn)
              const head = alt.m.head, was = head && pose(alt.i, t - 0.1), next = was && pose(alt.i, t + 0.1);
              if (next) {                 // his head goes where the car throws it: outward in a corner, forward under braking, back as it pulls away (about 2 degrees for each g), and shakes a little at speed
                const v = p.speed / 3.6, turn = Math.atan2(Math.sin(next.yaw - was.yaw), Math.cos(next.yaw - was.yaw)) / 0.2, across = v * turn / 9.81, along = (next.speed - was.speed) / 3.6 / 0.2 / 9.81, shake = 0.006 * Math.min(1, v / 60);
@@ -4819,7 +5677,9 @@ function mirrorsStep(car) {             // each frame, when the cars are where t
 //
 // The first two are one pass over the finished picture, straight after the world is drawn and before the glow is
 // added, and it needs to know how far away everything in the picture is: the world is drawn into a target that
-// keeps its depth as a picture too (init() in replay3d.js). The pass is only run when it has something to do.
+// keeps its depth as a picture too (init() in replay3d.js). The pass runs every frame (it used to run only when it
+// had something to do): it is also where a broken pixel of the world is made black before the glow can spread it
+// (seen() in the shader; Eric's flashing black boxes, 14 Oct 2026).
 
 const LENS = {
   heat: 1,              // the shimmer over an exhaust: 1 as set, 0 none, 2 twice as strong
@@ -4856,6 +5716,12 @@ const LensShader = {
     varying vec2 vUv;
     // how far off what is drawn at a place in the picture is, in metres
     float away(vec2 uv) { return -perspectiveDepthToViewZ(texture2D(tDepth, uv).x, near, far); }
+    // A pixel of the world as it was drawn, made safe for the glow that comes after: one that is not a number (NaN)
+    // or infinite is black, and none is brighter than any lamp ever is. About once in some thousands of frames the
+    // world has a NaN in it, a single pixel on the back of a wall or of the catch fence (scratchpad nan_probe.py
+    // found two, 14 Oct 2026), and the glow pass blurs that one pixel over its blocks into black rectangles across
+    // half the picture for that frame: Eric's "flashing subtle black boxes", caught in a still the same day.
+    vec4 seen(vec2 uv) { vec4 c = texture2D(tDiffuse, uv); return (any(isnan(c)) || any(isinf(c))) ? vec4(0.0, 0.0, 0.0, 1.0) : min(c, vec4(256.0)); }
     float hash(vec2 p) { return fract(sin(dot(p, vec2(127.1, 311.7))) * 43758.5453); }
     float boil(vec2 p) { vec2 i = floor(p), f = fract(p); f = f * f * (3.0 - 2.0 * f);
       return mix(mix(hash(i), hash(i + vec2(1.0, 0.0)), f.x), mix(hash(i + vec2(0.0, 1.0)), hash(i + vec2(1.0, 1.0)), f.x), f.y) - 0.5; }
@@ -4893,7 +5759,7 @@ const LensShader = {
       float here = away(uv);
       vec2 moved = heatN > 0 ? shimmer(uv, here) : vec2(0.0);
       uv += moved;
-      vec4 c = texture2D(tDiffuse, uv);
+      vec4 c = seen(uv);
       float mine = 0.0;
       if (blur > 0.0) {
         // Each pixel gathers from a disc round itself, along a spiral turned differently at every pixel. A neighbour
@@ -4906,7 +5772,7 @@ const LensShader = {
           vec2 at = uv + vec2(cos(ang), sin(ang)) * px * radius;
           float s = away(at), theirs = disc(s);
           if (s > here) theirs = clamp(theirs, 0.0, mine * 2.0);
-          sum += mix(sum / count, texture2D(tDiffuse, at).rgb, smoothstep(radius - 0.5, radius + 0.5, theirs));
+          sum += mix(sum / count, seen(at).rgb, smoothstep(radius - 0.5, radius + 0.5, theirs));
           count += 1.0; radius += stride / radius; ang += 2.39996323;
         }
         c.rgb = sum / count;
@@ -4919,7 +5785,7 @@ const LensShader = {
           vec3 sum = c.rgb; float count = 1.0, radius = stride, ang = hash(gl_FragCoord.xy) * 6.2831853;
           for (int j = 0; j < 110; j++) {
             if (radius >= soft) break;
-            sum += texture2D(tDiffuse, uv + vec2(cos(ang), sin(ang)) * px * radius).rgb;
+            sum += seen(uv + vec2(cos(ang), sin(ang)) * px * radius).rgb;
             count += 1.0; radius += stride / radius; ang += 2.39996323;
           }
           c.rgb = sum / count;
@@ -5000,7 +5866,7 @@ function lensStep(t, dt, focusCar) {      // each frame, once the camera is wher
   if (shot === "iso") { u.tiltBand.value = LENS.band; u.tiltAt.value = focusCar ? clamp(lA.copy(focusCar.position).project(camera).y * 0.5 + 0.5, 0.25, 0.75) : 0.5; }
   u.px.value.set(1 / W, 1 / H); u.aspect.value = W / H; u.near.value = camera.near; u.far.value = camera.far; u.time.value = t % 100;
   u.heatN.value = LENS.heat > 0 ? heatFind(t, tanHalf) : 0;
-  lens.enabled = blur > 0 || u.fish.value > 0 || u.heatN.value > 0 || u.tilt.value > 0;
+  lens.enabled = true;                  // (always, now: with nothing to do it still cleans the world's pixels for the glow, see seen() in the shader)
 }
 api.lens = LENS;
 Object.defineProperty(api.debug, "lens", { get: () => lens });
@@ -5166,6 +6032,8 @@ function toySet(on) {                 // the night put away and the daylight bro
   hemi.color.setHex(on ? 0xffffff : n.hemi[0]); hemi.groundColor.setHex(on ? 0xd9c39a : n.hemi[1]); hemi.intensity = on ? 1.45 : n.hemi[2];
   sun.color.setHex(on ? 0xfff5e2 : n.sun[0]); sun.intensity = on ? 3.3 : n.sun[1];
   fillLight.intensity = on ? 0.55 : n.fill;
+  fillLight.castShadow = !on && quality > 1;                // (the night's second shadow: the table's daylight has one sun)
+  FLOOD.uniforms.floodOn.value = on || !FLOOD.uniforms.floodMap.value ? 0 : 1;      // (and the floodlights' light on the ground is the night's: by day the sun lights it all)
   if (on) for (const lamp of lamps) lamp.intensity = 0;
   farGround.material.color.setHex(on ? TOY.ground : n.ground);
   scene.environmentIntensity = on ? 0.3 : n.env;

@@ -111,8 +111,8 @@ test("driver career and season entries", () => {
   assert.equal(league.resolveDriver("tastethebo"), "rambo");
   const career = driverCareer(league, "rambo");
   assert.equal(career.totals.titles, 1);
-  assert.equal(career.totals.wins, 7);
-  assert.equal(career.seasons.length, 1);
+  assert.equal(career.totals.wins, 9);       // 7 in Season 1, Qatar and COTA in Season 2
+  assert.equal(career.seasons.length, 2);
   assert.equal(seasonEntries(league, s1).length, 7);
   const s2 = seasonEntries(league, league.season("season-2"));
   assert.equal(s2.length, 10);
@@ -152,7 +152,8 @@ test("Season 2 calendar: 9 Thursday rounds at 8:45 PM Eastern", () => {
     }).format(start);
     assert.equal(local, "Thu 8:45 PM", `R${round.round} ${round.name}`);
   }
-  assert.equal(nextRound(s2, new Date("2026-10-09T12:00:00Z")).name, "Qatar");
+  // Rounds with results are done, so the next one after the preseason is the first without them.
+  assert.equal(nextRound(s2, new Date("2026-10-09T12:00:00Z")).name, "Las Vegas");
 });
 
 test("replay links: only http(s) survive, known hosts parse for embedding", () => {

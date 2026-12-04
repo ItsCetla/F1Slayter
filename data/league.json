@@ -29,12 +29,12 @@
     {"id": "itscetla", "name": "ItsCetla", "code": "CET", "aliases": ["Cetla"]},
     {"id": "raptor33m", "name": "Raptor33M", "code": "RAP"},
     {"id": "woo0pig", "name": "Woo0pig", "code": "WOO"},
-    {"id": "mitch", "name": "Mitch", "code": "MIT"},
-    {"id": "jack", "name": "Jack", "code": "JAC"},
-    {"id": "izzy", "name": "Izzy", "code": "IZZ", "aliases": ["Izzy Hunter"]},
+    {"id": "mitch", "name": "Mitch", "code": "MIT", "aliases": ["Moneymitch9833"]},
+    {"id": "jack", "name": "Jack", "code": "JAC", "aliases": ["Jckk_Puckett"]},
+    {"id": "izzy", "name": "Izzy", "code": "IZZ", "aliases": ["Izzyhunter1", "Izzy Hunter"]},
     {"id": "kickstartmykart", "name": "KickStartMyKart", "code": "KIC", "aliases": ["KickStart"]},
-    {"id": "fleshtorpedo", "name": "FleshTorpedo", "code": "FLE", "aliases": ["Flesh Torpedo"]},
-    {"id": "hdzsanti", "name": "HdzSanti", "code": "HDZ", "aliases": ["Santi"]},
+    {"id": "fleshtorpedo", "name": "FleshTorpedo", "code": "FLE", "aliases": ["Subfusion", "Flesh Torpedo"]},
+    {"id": "hdzsanti", "name": "HdzSanti", "code": "HDZ", "aliases": ["Sntghg", "Santi"]},
     {"id": "tn_pepe", "name": "TN_PePe", "code": "PEP", "aliases": ["TN_PePe"]}
   ],
   "seasons": [
@@ -115,7 +115,17 @@
           "lengthKm": 6.201,
           "start": "2026-11-05T20:45:00-05:00",
           "trackImage": "assets/tracks/las-vegas.webp",
-          "results": []
+          "results": [
+            {"driver": "rambo", "team": "Haas", "position": 1},
+            {"driver": "mitch", "team": "Audi", "position": 2},
+            {"driver": "theslayterr-ttv", "team": "McLaren", "position": 3},
+            {"driver": "jack", "team": "Alpine", "position": 4},
+            {"driver": "cbreezyll", "team": "Mercedes", "position": 7},
+            {"driver": "itscetla", "team": "Red Bull", "position": 13},
+            {"driver": "izzy", "team": "Cadillac", "position": 19},
+            {"driver": "hdzsanti", "team": "Williams", "position": 20},
+            {"driver": "fleshtorpedo", "team": "Racing Bulls", "position": 22}
+          ]
         },
         {
           "round": 4,
@@ -126,7 +136,15 @@
           "laps": 27,
           "lengthKm": 5.793,
           "start": "2026-11-12T20:45:00-05:00",
-          "results": []
+          "results": [
+            {"driver": "itscetla", "team": "Red Bull", "position": 1},
+            {"driver": "rambo", "team": "Haas", "position": 2},
+            {"driver": "mitch", "team": "Audi", "position": 3},
+            {"driver": "izzy", "team": "Cadillac", "position": 12},
+            {"driver": "jack", "team": "Alpine", "position": 19},
+            {"driver": "fleshtorpedo", "team": "Racing Bulls", "position": 20},
+            {"driver": "theslayterr-ttv", "team": "McLaren", "position": 22}
+          ]
         },
         {
           "round": 5,
@@ -138,7 +156,16 @@
           "lengthKm": 4.318,
           "start": "2026-11-19T20:45:00-05:00",
           "trackImage": "assets/tracks/austria.avif",
-          "results": []
+          "results": [
+            {"driver": "rambo", "team": "Haas", "position": 1},
+            {"driver": "cbreezyll", "team": "Mercedes", "position": 2},
+            {"driver": "itscetla", "team": "Red Bull", "position": 3},
+            {"driver": "mitch", "team": "Audi", "position": 4},
+            {"driver": "fleshtorpedo", "team": "Racing Bulls", "position": 7},
+            {"driver": "jack", "team": "Alpine", "position": 12},
+            {"driver": "theslayterr-ttv", "team": "McLaren", "position": 15},
+            {"driver": "izzy", "team": "Cadillac", "position": 19}
+          ]
         },
         {
           "round": 6,
@@ -148,7 +175,7 @@
           "country": "BH",
           "laps": 29,
           "lengthKm": 5.412,
-          "start": "2026-11-26T20:45:00-05:00",
+          "start": "2026-12-10T20:45:00-05:00",
           "trackImage": "assets/tracks/bahrain.avif",
           "results": []
         },
@@ -160,7 +187,7 @@
           "country": "AU",
           "laps": 29,
           "lengthKm": 5.278,
-          "start": "2026-12-03T20:45:00-05:00",
+          "start": "2026-12-17T20:45:00-05:00",
           "trackImage": "assets/tracks/australia.webp",
           "results": []
         },
@@ -172,7 +199,7 @@
           "country": "AE",
           "laps": 29,
           "lengthKm": 5.281,
-          "start": "2026-12-10T20:45:00-05:00",
+          "start": "2026-12-24T20:45:00-05:00",
           "trackImage": "assets/tracks/abu-dhabi.avif",
           "results": []
         },
@@ -184,7 +211,7 @@
           "country": "BE",
           "laps": 22,
           "lengthKm": 7.004,
-          "start": "2026-12-17T20:45:00-05:00",
+          "start": "2026-12-31T20:45:00-05:00",
           "results": []
         }
       ]

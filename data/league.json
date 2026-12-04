@@ -115,7 +115,14 @@
           "lengthKm": 6.201,
           "start": "2026-11-05T20:45:00-05:00",
           "trackImage": "assets/tracks/las-vegas.webp",
-          "results": []
+          "results": [
+            {"driver": "rambo", "team": "Haas", "position": 1},
+            {"driver": "mitch", "team": "Audi", "position": 2},
+            {"driver": "theslayterr-ttv", "team": "McLaren", "position": 3},
+            {"driver": "jack", "team": "Alpine", "position": 4},
+            {"driver": "itscetla", "team": "Red Bull", "position": 13},
+            {"driver": "izzy", "team": "Cadillac", "position": 19}
+          ]
         },
         {
           "round": 4,
@@ -126,7 +133,14 @@
           "laps": 27,
           "lengthKm": 5.793,
           "start": "2026-11-12T20:45:00-05:00",
-          "results": []
+          "results": [
+            {"driver": "itscetla", "team": "Red Bull", "position": 1},
+            {"driver": "rambo", "team": "Haas", "position": 2},
+            {"driver": "mitch", "team": "Audi", "position": 3},
+            {"driver": "izzy", "team": "Cadillac", "position": 12},
+            {"driver": "jack", "team": "Alpine", "position": 19},
+            {"driver": "fleshtorpedo", "team": "Racing Bulls", "position": 20}
+          ]
         },
         {
           "round": 5,
@@ -138,7 +152,15 @@
           "lengthKm": 4.318,
           "start": "2026-11-19T20:45:00-05:00",
           "trackImage": "assets/tracks/austria.avif",
-          "results": []
+          "results": [
+            {"driver": "rambo", "team": "Haas", "position": 1},
+            {"driver": "itscetla", "team": "Red Bull", "position": 3},
+            {"driver": "mitch", "team": "Audi", "position": 4},
+            {"driver": "fleshtorpedo", "team": "Racing Bulls", "position": 7},
+            {"driver": "jack", "team": "Alpine", "position": 12},
+            {"driver": "theslayterr-ttv", "team": "McLaren", "position": 15},
+            {"driver": "izzy", "team": "Cadillac", "position": 19}
+          ]
         },
         {
           "round": 6,

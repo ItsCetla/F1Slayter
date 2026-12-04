@@ -175,7 +175,7 @@
           "country": "BH",
           "laps": 29,
           "lengthKm": 5.412,
-          "start": "2026-11-26T20:45:00-05:00",
+          "start": "2026-12-10T20:45:00-05:00",
           "trackImage": "assets/tracks/bahrain.avif",
           "results": []
         },
@@ -187,7 +187,7 @@
           "country": "AU",
           "laps": 29,
           "lengthKm": 5.278,
-          "start": "2026-12-03T20:45:00-05:00",
+          "start": "2026-12-17T20:45:00-05:00",
           "trackImage": "assets/tracks/australia.webp",
           "results": []
         },
@@ -199,7 +199,7 @@
           "country": "AE",
           "laps": 29,
           "lengthKm": 5.281,
-          "start": "2026-12-10T20:45:00-05:00",
+          "start": "2026-12-24T20:45:00-05:00",
           "trackImage": "assets/tracks/abu-dhabi.avif",
           "results": []
         },
@@ -211,7 +211,7 @@
           "country": "BE",
           "laps": 22,
           "lengthKm": 7.004,
-          "start": "2026-12-17T20:45:00-05:00",
+          "start": "2026-12-31T20:45:00-05:00",
           "results": []
         }
       ]

@@ -29,12 +29,12 @@
     {"id": "itscetla", "name": "ItsCetla", "code": "CET", "aliases": ["Cetla"]},
     {"id": "raptor33m", "name": "Raptor33M", "code": "RAP"},
     {"id": "woo0pig", "name": "Woo0pig", "code": "WOO"},
-    {"id": "mitch", "name": "Mitch", "code": "MIT"},
-    {"id": "jack", "name": "Jack", "code": "JAC"},
-    {"id": "izzy", "name": "Izzy", "code": "IZZ", "aliases": ["Izzy Hunter"]},
+    {"id": "mitch", "name": "Mitch", "code": "MIT", "aliases": ["Moneymitch9833"]},
+    {"id": "jack", "name": "Jack", "code": "JAC", "aliases": ["Jckk_Puckett"]},
+    {"id": "izzy", "name": "Izzy", "code": "IZZ", "aliases": ["Izzyhunter1", "Izzy Hunter"]},
     {"id": "kickstartmykart", "name": "KickStartMyKart", "code": "KIC", "aliases": ["KickStart"]},
-    {"id": "fleshtorpedo", "name": "FleshTorpedo", "code": "FLE", "aliases": ["Flesh Torpedo"]},
-    {"id": "hdzsanti", "name": "HdzSanti", "code": "HDZ", "aliases": ["Santi"]},
+    {"id": "fleshtorpedo", "name": "FleshTorpedo", "code": "FLE", "aliases": ["Subfusion", "Flesh Torpedo"]},
+    {"id": "hdzsanti", "name": "HdzSanti", "code": "HDZ", "aliases": ["Sntghg", "Santi"]},
     {"id": "tn_pepe", "name": "TN_PePe", "code": "PEP", "aliases": ["TN_PePe"]}
   ],
   "seasons": [
@@ -120,8 +120,11 @@
             {"driver": "mitch", "team": "Audi", "position": 2},
             {"driver": "theslayterr-ttv", "team": "McLaren", "position": 3},
             {"driver": "jack", "team": "Alpine", "position": 4},
+            {"driver": "cbreezyll", "team": "Mercedes", "position": 7},
             {"driver": "itscetla", "team": "Red Bull", "position": 13},
-            {"driver": "izzy", "team": "Cadillac", "position": 19}
+            {"driver": "izzy", "team": "Cadillac", "position": 19},
+            {"driver": "hdzsanti", "team": "Williams", "position": 20},
+            {"driver": "fleshtorpedo", "team": "Racing Bulls", "position": 22}
           ]
         },
         {
@@ -139,7 +142,8 @@
             {"driver": "mitch", "team": "Audi", "position": 3},
             {"driver": "izzy", "team": "Cadillac", "position": 12},
             {"driver": "jack", "team": "Alpine", "position": 19},
-            {"driver": "fleshtorpedo", "team": "Racing Bulls", "position": 20}
+            {"driver": "fleshtorpedo", "team": "Racing Bulls", "position": 20},
+            {"driver": "theslayterr-ttv", "team": "McLaren", "position": 22}
           ]
         },
         {
@@ -154,6 +158,7 @@
           "trackImage": "assets/tracks/austria.avif",
           "results": [
             {"driver": "rambo", "team": "Haas", "position": 1},
+            {"driver": "cbreezyll", "team": "Mercedes", "position": 2},
             {"driver": "itscetla", "team": "Red Bull", "position": 3},
             {"driver": "mitch", "team": "Audi", "position": 4},
             {"driver": "fleshtorpedo", "team": "Racing Bulls", "position": 7},
